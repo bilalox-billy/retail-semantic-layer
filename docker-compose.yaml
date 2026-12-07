@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:16
-    container_name: retail-postgres
+    container_name: retail-postgres-tutorial
     environment:
       POSTGRES_USER: semantic
       POSTGRES_PASSWORD: semantic
