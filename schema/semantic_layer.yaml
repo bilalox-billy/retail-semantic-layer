@@ -1,0 +1,221 @@
+id: https://example.org/semantic-layer
+name: semantic_layer
+title: Semantic layer metamodel
+description: >-
+  A LinkML schema that describes metric definitions themselves. Files written against it (for example semantic/retail_metrics.yaml) are validated like any other data, and then compiled to SQL by sl/compiler.py.
+license: https://creativecommons.org/publicdomain/zero/1.0/
+version: 0.1.0
+prefixes:
+  linkml: https://w3id.org/linkml/
+  sl: https://example.org/semantic-layer/
+  rtl: https://example.org/retail/ontology#
+  skos: http://www.w3.org/2004/02/skos/core#
+  dcterms: http://purl.org/dc/terms/
+default_prefix: sl
+default_range: string
+imports:
+- linkml:types
+
+classes:
+  SemanticLayer:
+    tree_root: true
+    description: The whole semantic layer for one domain.
+    attributes:
+      name:
+        identifier: true
+      description:
+      data_schema:
+        description: Path to the LinkML data schema whose classes are the physical tables.
+        required: true
+      entities:
+        range: Entity
+        multivalued: true
+        inlined_as_list: true
+        required: true
+      dimensions:
+        range: Dimension
+        multivalued: true
+        inlined_as_list: true
+      measures:
+        range: Measure
+        multivalued: true
+        inlined_as_list: true
+      metrics:
+        range: Metric
+        multivalued: true
+        inlined_as_list: true
+
+  Entity:
+    description: A business entity backed by one class (= one table) of the data schema.
+    class_uri: sl:Entity
+    attributes:
+      name:
+        identifier: true
+      linkml_class:
+        description: Class name in the data schema; also the table name produced by gen-sqlddl.
+        required: true
+      ontology_class:
+        range: uriorcurie
+        slot_uri: sl:representsConcept
+        description: The ontology class this entity represents.
+      joins:
+        range: Join
+        multivalued: true
+        inlined_as_list: true
+
+  Join:
+    description: A declared, safe join from this entity to another one.
+    attributes:
+      to_entity:
+        range: Entity
+        required: true
+      from_column:
+        required: true
+      to_column:
+        required: true
+      cardinality:
+        range: Cardinality
+        required: true
+
+  Dimension:
+    description: Something you can group or filter by.
+    class_uri: sl:Dimension
+    attributes:
+      name:
+        identifier: true
+      entity:
+        range: Entity
+        required: true
+      expression:
+        description: SQL over the entity's columns (bare column names).
+        required: true
+      type:
+        range: DimensionType
+        required: true
+      description:
+      ontology_property:
+        range: uriorcurie
+
+  Measure:
+    description: An aggregation over one entity's rows. The entity fixes the grain.
+    class_uri: sl:Measure
+    attributes:
+      name:
+        identifier: true
+      entity:
+        range: Entity
+        required: true
+      aggregation:
+        range: Aggregation
+        required: true
+      expression:
+        description: SQL over the entity's columns (bare column names).
+        required: true
+      filters:
+        range: Filter
+        multivalued: true
+        inlined_as_list: true
+      description:
+
+
+  Filter:
+    attributes:
+      dimension:
+        range: Dimension
+        required: true
+      values:
+        multivalued: true
+        required: true
+
+  Metric:
+    description: A governed business metric that people and agents query by name.
+    class_uri: sl:Metric
+    attributes:
+      name:
+        identifier: true
+        pattern: "^[a-z][a-z0-9_]*$"
+      label:
+        required: true
+        slot_uri: skos:prefLabel
+      description:
+        required: true
+        slot_uri: skos:definition
+      type:
+        range: MetricType
+        required: true
+      measure:
+        range: Measure
+        description: Used when type is SIMPLE.
+      numerator:
+        range: Measure
+        description: Used when type is RATIO.
+      denominator:
+        range: Measure
+        description: Used when type is RATIO.
+      status:
+        range: MetricStatus
+        required: true
+      owner:
+        required: true
+        slot_uri: dcterms:creator
+      concept:
+        range: uriorcurie
+        required: true
+        slot_uri: sl:implementsConcept
+        description: The ontology (glossary) concept this metric computes.
+      synonyms:
+        multivalued: true
+        slot_uri: skos:altLabel
+      unit:
+    rules:
+    - description: A SIMPLE metric needs a measure.
+      preconditions:
+        slot_conditions:
+          type:
+            equals_string: SIMPLE
+      postconditions:
+        slot_conditions:
+          measure:
+            required: true
+    - description: A RATIO metric needs a numerator and a denominator.
+      preconditions:
+        slot_conditions:
+          type:
+            equals_string: RATIO
+      postconditions:
+        slot_conditions:
+          numerator:
+            required: true
+          denominator:
+            required: true
+
+enums:
+  Cardinality:
+    permissible_values:
+      MANY_TO_ONE:
+        description: Many rows here point to one row there. Safe to join (no fan-out).
+      ONE_TO_ONE:
+  DimensionType:
+    permissible_values:
+      CATEGORICAL:
+      TIME:
+  Aggregation:
+    permissible_values:
+      SUM:
+      COUNT:
+      COUNT_DISTINCT:
+      AVG:
+      MIN:
+      MAX:
+  MetricType:
+    permissible_values:
+      SIMPLE:
+      RATIO:
+  MetricStatus:
+    permissible_values:
+      DRAFT:
+        description: Still being discussed; hidden from normal queries.
+      APPROVED:
+        description: Certified by the owner; safe for dashboards and agents.
+      DEPRECATED:
+        description: Kept for history; must not be used for new work.
