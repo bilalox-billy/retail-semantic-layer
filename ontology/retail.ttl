@@ -1,0 +1,122 @@
+@prefix rtl:    <https://example.org/retail/ontology#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos:   <http://www.w3.org/2004/02/skos/core#> .
+@prefix schema: <http://schema.org/> .
+
+<https://example.org/retail/ontology> a owl:Ontology ;
+    rdfs:label "Retail ontology" ;
+    rdfs:comment "What the retail business talks about: the meaning layer." .
+
+# ---------- Entity types ----------
+rtl:Party a owl:Class ;
+    rdfs:label "Party" ;
+    skos:definition "A person or organisation the business deals with." .
+
+rtl:Customer a owl:Class ;
+    rdfs:subClassOf rtl:Party ;
+    rdfs:label "Customer" ;
+    skos:definition "A party that has registered to buy from us." ;
+    skos:closeMatch schema:Person .
+
+rtl:Region a owl:Class ;
+    rdfs:label "Region" ;
+    skos:definition "A sales region a customer is assigned to." ;
+    skos:closeMatch schema:Place .
+
+rtl:Product a owl:Class ;
+    rdfs:label "Product" ;
+    skos:exactMatch schema:Product .
+
+rtl:Order a owl:Class ;
+    rdfs:label "Order" ;
+    skos:definition "A request by a customer to buy one or more products." ;
+    skos:exactMatch schema:Order .
+
+rtl:OrderItem a owl:Class ;
+    rdfs:label "Order item" ;
+    skos:definition "One product line inside an order." ;
+    skos:exactMatch schema:OrderItem .
+
+# Order lifecycle states (used as enum meanings in LinkML)
+rtl:PendingOrder   a owl:Class ; rdfs:subClassOf rtl:Order ; rdfs:label "Pending order" .
+rtl:CompletedOrder a owl:Class ; rdfs:subClassOf rtl:Order ; rdfs:label "Completed order" ;
+    skos:definition "An order that was paid and delivered. Only completed orders count as revenue." .
+rtl:CancelledOrder a owl:Class ; rdfs:subClassOf rtl:Order ; rdfs:label "Cancelled order" .
+rtl:ReturnedOrder  a owl:Class ; rdfs:subClassOf rtl:Order ; rdfs:label "Returned order" .
+rtl:CompletedOrder owl:disjointWith rtl:CancelledOrder , rtl:ReturnedOrder , rtl:PendingOrder .
+
+# A business concept defined by logic: an active customer has placed a completed order
+rtl:ActiveCustomer a owl:Class ;
+    rdfs:label "Active customer" ;
+    skos:definition "A customer who has placed at least one completed order." ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf ( rtl:Customer
+            [ a owl:Restriction ; owl:onProperty rtl:places ; owl:someValuesFrom rtl:CompletedOrder ] )
+    ] .
+
+# ---------- Relationships ----------
+rtl:placedBy a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:label "placed by" ;
+    rdfs:domain rtl:Order ; rdfs:range rtl:Customer ;
+    owl:inverseOf rtl:places .
+
+rtl:places a owl:ObjectProperty ;
+    rdfs:label "places" ;
+    rdfs:domain rtl:Customer ; rdfs:range rtl:Order .
+
+rtl:partOfOrder a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:label "part of order" ;
+    rdfs:domain rtl:OrderItem ; rdfs:range rtl:Order .
+
+rtl:refersToProduct a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:label "refers to product" ;
+    rdfs:domain rtl:OrderItem ; rdfs:range rtl:Product .
+
+rtl:locatedIn a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:label "located in" ;
+    rdfs:domain rtl:Customer ; rdfs:range rtl:Region .
+
+# ---------- Business glossary: KPI concepts (meaning only, no maths) ----------
+rtl:KpiScheme a skos:ConceptScheme ; rdfs:label "Retail KPI glossary" .
+
+rtl:NetRevenue a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Net revenue" ;
+    skos:altLabel "revenue" , "sales" , "turnover" ;
+    skos:definition "Money earned from completed orders, after line discounts, excluding shipping." ;
+    rtl:isAbout rtl:CompletedOrder .
+
+rtl:OrderVolume a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Order volume" ;
+    skos:altLabel "number of orders" ;
+    skos:definition "How many completed orders were placed." ;
+    rtl:isAbout rtl:CompletedOrder .
+
+rtl:AverageOrderValue a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Average order value" ;
+    skos:altLabel "AOV" , "basket size" ;
+    skos:definition "Typical value of one completed order." ;
+    skos:related rtl:NetRevenue , rtl:OrderVolume ;
+    rtl:isAbout rtl:CompletedOrder .
+
+rtl:ActiveCustomerCount a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Active customers" ;
+    skos:altLabel "buyers" ;
+    skos:definition "How many distinct customers are active customers in a period." ;
+    rtl:isAbout rtl:ActiveCustomer .
+
+rtl:ReturnRate a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Return rate" ;
+    skos:definition "Share of orders that were returned." ;
+    rtl:isAbout rtl:ReturnedOrder .
+
+rtl:isAbout a owl:AnnotationProperty ;
+    rdfs:label "is about" ;
+    rdfs:comment "Links a KPI concept to the entity type it describes." .

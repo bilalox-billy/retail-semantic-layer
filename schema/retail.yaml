@@ -1,0 +1,141 @@
+id: https://example.org/retail/schema
+name: retail
+title: Retail data model
+description: Structure of the raw retail data. Every class and key slot points to a term in the retail ontology.
+license: https://creativecommons.org/publicdomain/zero/1.0/
+version: 0.1.0
+prefixes:
+  linkml: https://w3id.org/linkml/
+  rtl: https://example.org/retail/ontology#
+  schema: http://schema.org/
+  retail: https://example.org/retail/schema/
+default_prefix: retail
+default_range: string
+imports:
+- linkml:types
+
+classes:
+  Region:
+    class_uri: rtl:Region
+    attributes:
+      region_id:
+        identifier: true
+        pattern: "^R[0-9]{2}$"
+      name:
+        required: true
+        slot_uri: schema:name
+
+  Customer:
+    class_uri: rtl:Customer
+    attributes:
+      customer_id:
+        identifier: true
+        pattern: "^C[0-9]{4}$"
+      full_name:
+        required: true
+        slot_uri: schema:name
+      email:
+        required: true
+        pattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        slot_uri: schema:email
+      segment:
+        range: CustomerSegment
+        required: true
+      region_id:
+        range: Region
+        required: true
+        slot_uri: rtl:locatedIn
+      signup_date:
+        range: date
+        required: true
+
+  Product:
+    class_uri: rtl:Product
+    attributes:
+      product_id:
+        identifier: true
+        pattern: "^P[0-9]{3}$"
+      name:
+        required: true
+        slot_uri: schema:name
+      category:
+        range: ProductCategory
+        required: true
+      list_price:
+        range: decimal
+        required: true
+        minimum_value: 0
+
+  Order:
+    class_uri: rtl:Order
+    attributes:
+      order_id:
+        identifier: true
+        pattern: "^O[0-9]{5}$"
+      customer_id:
+        range: Customer
+        required: true
+        slot_uri: rtl:placedBy
+      order_date:
+        range: date
+        required: true
+      status:
+        range: OrderStatus
+        required: true
+      shipping_fee:
+        range: decimal
+        minimum_value: 0
+
+  OrderItem:
+    class_uri: rtl:OrderItem
+    attributes:
+      order_item_id:
+        identifier: true
+        pattern: "^OI[0-9]{6}$"
+      order_id:
+        range: Order
+        required: true
+        slot_uri: rtl:partOfOrder
+      product_id:
+        range: Product
+        required: true
+        slot_uri: rtl:refersToProduct
+      quantity:
+        range: integer
+        required: true
+        minimum_value: 1
+      unit_price:
+        range: decimal
+        required: true
+        minimum_value: 0
+      discount:
+        range: decimal
+        minimum_value: 0
+        ifabsent: float(0)
+      line_total:
+        range: decimal
+        description: Derived row-level value. The loader computes it from equals_expression.
+        equals_expression: "{quantity} * {unit_price} - {discount}"
+
+enums:
+  CustomerSegment:
+    permissible_values:
+      CONSUMER:
+      SMALL_BUSINESS:
+      ENTERPRISE:
+  ProductCategory:
+    permissible_values:
+      ELECTRONICS:
+      HOME:
+      BOOKS:
+      SPORTS:
+  OrderStatus:
+    permissible_values:
+      PENDING:
+        meaning: rtl:PendingOrder
+      COMPLETED:
+        meaning: rtl:CompletedOrder
+      CANCELLED:
+        meaning: rtl:CancelledOrder
+      RETURNED:
+        meaning: rtl:ReturnedOrder
