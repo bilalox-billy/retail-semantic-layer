@@ -1,0 +1,36 @@
+id: https://example.org/retail/dataset
+name: retail_dataset
+title: Retail dataset container
+description: A container class so a whole data file can be validated and loaded in one go.
+prefixes:
+  linkml: https://w3id.org/linkml/
+  retail: https://example.org/retail/schema/
+default_prefix: retail
+imports:
+- linkml:types
+- retail
+
+classes:
+  RetailDataset:
+    tree_root: true
+    attributes:
+      regions:
+        range: Region
+        multivalued: true
+        inlined_as_list: true
+      customers:
+        range: Customer
+        multivalued: true
+        inlined_as_list: true
+      products:
+        range: Product
+        multivalued: true
+        inlined_as_list: true
+      orders:
+        range: Order
+        multivalued: true
+        inlined_as_list: true
+      order_items:
+        range: OrderItem
+        multivalued: true
+        inlined_as_list: true
