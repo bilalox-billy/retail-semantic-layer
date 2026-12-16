@@ -184,6 +184,7 @@ class Dimension(ConfiguredBaseModel):
     type: DimensionType = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension', 'Metric']} })
     description: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer', 'Dimension', 'Measure', 'Metric']} })
     ontology_property: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension']} })
+    aliases: Optional[list[str]] = Field(default=None, description="""Alternative names for this dimension (e.g. old names after a rename)""", json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension'], 'slot_uri': 'skos:altLabel'} })
 
 
 class Measure(ConfiguredBaseModel):
@@ -239,6 +240,7 @@ class Metric(ConfiguredBaseModel):
     owner: str = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['Metric'], 'slot_uri': 'dcterms:creator'} })
     concept: str = Field(default=..., description="""The ontology (glossary) concept this metric computes.""", json_schema_extra = { "linkml_meta": {'domain_of': ['Metric'], 'slot_uri': 'sl:implementsConcept'} })
     synonyms: Optional[list[str]] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['Metric'], 'slot_uri': 'skos:altLabel'} })
+    aliases: Optional[list[str]] = Field(default=None, description="""Alternative API names that resolve to this metric (e.g. old names after a rename).""", json_schema_extra = { "linkml_meta": {'domain_of': ['Metric']} })
     unit: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['Metric']} })
 
     @field_validator('name')

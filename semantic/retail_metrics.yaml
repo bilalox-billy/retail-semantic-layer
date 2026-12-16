@@ -28,7 +28,7 @@ entities:
   ontology_class: rtl:Region
 
 dimensions:
-- { name: order_date, entity: orders, expression: order_date, type: TIME }
+- { name: order_date, entity: orders, expression: order_date, type: TIME, aliases: [ placed_at, date ] }
 - { name: order_status, entity: orders, expression: status, type: CATEGORICAL }
 - { name: customer_segment, entity: customers, expression: segment, type: CATEGORICAL }
 - { name: customer_region, entity: regions, expression: name, type: CATEGORICAL, ontology_property: rtl:locatedIn }
@@ -76,6 +76,7 @@ metrics:
   owner: finance
   concept: rtl:NetRevenue
   synonyms: [ revenue, sales, turnover ]
+  aliases: [ revenue, total_revenue ]
   unit: EUR
 - name: order_count
   label: Completed orders
