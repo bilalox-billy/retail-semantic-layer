@@ -52,6 +52,26 @@ class SemanticLayerCompiler:
         self.dimensions = {d.name: d for d in self.layer.dimensions or []}
         self.measures = {m.name: m for m in self.layer.measures or []}
         self.metrics = {m.name: m for m in self.layer.metrics or []}
+        self._alias_map: dict[str, str] = {}
+        for d in self.layer.dimensions or []:
+            for alias in d.aliases or []:
+                if alias in self._alias_map:
+                    raise SemanticLayerError(
+                        f"Dimension alias '{alias}' is already used by "
+                        f"'{self._alias_map[alias]}' — aliases must be unique"
+                    )
+                self._alias_map[alias] = d.name
+        
+        self._metric_alias_map: dict[str, str] = {}
+        for m in self.layer.metrics or []:
+            for alias in m.aliases or []:
+                if alias in self._metric_alias_map:
+                    raise SemanticLayerError(
+                        f"Metric alias '{alias}' is already used by "
+                        f"'{self._metric_alias_map[alias]}' — aliases must be unique"
+                    )
+                self._metric_alias_map[alias] = m.name
+
         self._check_references()
 
         if DRIFT_CHECK:
@@ -168,6 +188,14 @@ class SemanticLayerCompiler:
         where = where or {}
         if grain not in GRAINS:
             raise SemanticLayerError(f"grain must be one of {sorted(GRAINS)}")
+        
+        # Resolve dimensions to canonical names
+        dimensions = [self._alias_map.get(d, d) for d in dimensions]
+        where = {self._alias_map.get(k, k): v for k, v in where.items()}
+
+        # Resolve metric aliases → canonical names
+        metrics = [self._metric_alias_map.get(m, m) for m in metrics]
+
         for name in list(dimensions) + list(where):
             if name not in self.dimensions:
                 raise SemanticLayerError(f"Unknown dimension '{name}'. Known: {', '.join(self.dimensions)}")

@@ -95,6 +95,10 @@ classes:
       description:
       ontology_property:
         range: uriorcurie
+      aliases:
+        multivalued: true
+        description: Alternative names for this dimension (e.g. old names after a rename)
+        slot_uri: skos:altLabel
 
   Measure:
     description: An aggregation over one entity's rows. The entity fixes the grain.
@@ -116,6 +120,7 @@ classes:
         multivalued: true
         inlined_as_list: true
       description:
+
 
   Filter:
     attributes:
@@ -165,6 +170,9 @@ classes:
       synonyms:
         multivalued: true
         slot_uri: skos:altLabel
+      aliases:
+        multivalued: true
+        description: Alternative API names that resolve to this metric (e.g. old names after a rename).
       unit:
     rules:
     - description: A SIMPLE metric needs a measure.
