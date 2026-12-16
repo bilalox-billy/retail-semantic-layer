@@ -17,3 +17,5 @@ SL_SCHEMA = ROOT / "schema" / "semantic_layer.yaml"
 SL_DEFINITIONS = ROOT / "semantic" / "retail_metrics.yaml"
 SEED_FILE = ROOT / "data" / "retail_seed.yaml"
 BUILD = ROOT / "build"
+DRIFT_CHECK = os.getenv("SL_DRIFT_CHECK", "0") == "1"
+
