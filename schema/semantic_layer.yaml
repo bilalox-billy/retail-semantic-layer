@@ -131,6 +131,23 @@ classes:
         multivalued: true
         required: true
 
+  ChangeEntry:
+    description: One entry in a metric's version changelog.
+    attributes:
+      version:
+        required: true
+        description: The version this entry describes (e.g. "1.0.0").
+      date:
+        required: true
+        description: ISO 8601 date when the change was made (e.g. "2026-12-01").
+      author:
+        required: true
+        description: Name or team who made the change.
+      change:
+        required: true
+        description: Human-readable description of what changed and why.
+
+
   Metric:
     description: A governed business metric that people and agents query by name.
     class_uri: sl:Metric
@@ -174,6 +191,15 @@ classes:
         multivalued: true
         description: Alternative API names that resolve to this metric (e.g. old names after a rename).
       unit:
+      version:
+        required: true
+        pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        description: "Semantic version of this metric definition (semver: MAJOR.MINOR.PATCH)."
+      changelog:
+        range: ChangeEntry
+        multivalued: true
+        inlined_as_list: true
+        description: "Ordered history of changes to this metric definition."
     rules:
     - description: A SIMPLE metric needs a measure.
       preconditions:
