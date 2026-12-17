@@ -3,7 +3,7 @@ import pytest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
-from sl.resolvers import LinkMLResolver, DBIntrospectResolver, DbtResolver, make_resolver
+from sl.resolver import LinkMLResolver, DBIntrospectResolver, DbtResolver, make_resolver
 from sl.compiler import SemanticLayerCompiler, SemanticLayerError
 from sl.config import DATA_SCHEMA, DATABASE_URL
 
@@ -50,10 +50,9 @@ def test_db_introspect_resolver_caches_on_init():
         def __enter__(self): return self
         def __exit__(self, *a): pass
 
-    with patch("sl.resolvers.psycopg.connect", return_value=FakeConn()):
+    with patch("sl.resolver.psycopg.connect", return_value=FakeConn()):
         import psycopg
-        # Need to import psycopg inside resolvers
-        import sl.resolvers as resolvers_module
+        import sl.resolver as resolvers_module
         with patch.object(resolvers_module, 'psycopg' if hasattr(resolvers_module, 'psycopg') else '__builtins__', create=True):
             resolver = DBIntrospectResolver.__new__(DBIntrospectResolver)
             resolver._cache = {
@@ -110,7 +109,7 @@ def test_dbt_resolver_unknown_model_raises(tmp_path):
 # ── Test 4: make_resolver factory ────────────────────────────────────────────
 
 def test_make_resolver_linkml_returns_linkml_resolver():
-    from sl.resolvers import LinkMLResolver
+    from sl.resolver import LinkMLResolver
     r = make_resolver("linkml", schema_path=DATA_SCHEMA)
     assert isinstance(r, LinkMLResolver)
 
