@@ -184,7 +184,7 @@ class Dimension(ConfiguredBaseModel):
     type: DimensionType = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension', 'Metric']} })
     description: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer', 'Dimension', 'Measure', 'Metric']} })
     ontology_property: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension']} })
-    aliases: Optional[list[str]] = Field(default=None, description="""Alternative names for this dimension (e.g. old names after a rename)""", json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension'], 'slot_uri': 'skos:altLabel'} })
+    aliases: Optional[list[str]] = Field(default=None, description="""Alternative names for this dimension (e.g. old names after a rename)""", json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension', 'Metric'], 'slot_uri': 'skos:altLabel'} })
 
 
 class Measure(ConfiguredBaseModel):
@@ -206,6 +206,18 @@ class Filter(ConfiguredBaseModel):
 
     dimension: str = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['Filter']} })
     values: list[str] = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['Filter']} })
+
+
+class ChangeEntry(ConfiguredBaseModel):
+    """
+    One entry in a metric's version changelog.
+    """
+    linkml_meta: ClassVar[LinkMLMeta] = LinkMLMeta({'from_schema': 'https://example.org/semantic-layer'})
+
+    version: str = Field(default=..., description="""The version this entry describes (e.g. \"1.0.0\").""", json_schema_extra = { "linkml_meta": {'domain_of': ['ChangeEntry', 'Metric']} })
+    date: str = Field(default=..., description="""ISO 8601 date when the change was made (e.g. \"2026-12-01\").""", json_schema_extra = { "linkml_meta": {'domain_of': ['ChangeEntry']} })
+    author: str = Field(default=..., description="""Name or team who made the change.""", json_schema_extra = { "linkml_meta": {'domain_of': ['ChangeEntry']} })
+    change: str = Field(default=..., description="""Human-readable description of what changed and why.""", json_schema_extra = { "linkml_meta": {'domain_of': ['ChangeEntry']} })
 
 
 class Metric(ConfiguredBaseModel):
@@ -240,8 +252,10 @@ class Metric(ConfiguredBaseModel):
     owner: str = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['Metric'], 'slot_uri': 'dcterms:creator'} })
     concept: str = Field(default=..., description="""The ontology (glossary) concept this metric computes.""", json_schema_extra = { "linkml_meta": {'domain_of': ['Metric'], 'slot_uri': 'sl:implementsConcept'} })
     synonyms: Optional[list[str]] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['Metric'], 'slot_uri': 'skos:altLabel'} })
-    aliases: Optional[list[str]] = Field(default=None, description="""Alternative API names that resolve to this metric (e.g. old names after a rename).""", json_schema_extra = { "linkml_meta": {'domain_of': ['Metric']} })
+    aliases: Optional[list[str]] = Field(default=None, description="""Alternative API names that resolve to this metric (e.g. old names after a rename).""", json_schema_extra = { "linkml_meta": {'domain_of': ['Dimension', 'Metric']} })
     unit: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['Metric']} })
+    version: str = Field(default=..., description="""Semantic version of this metric definition (semver: MAJOR.MINOR.PATCH).""", json_schema_extra = { "linkml_meta": {'domain_of': ['ChangeEntry', 'Metric']} })
+    changelog: Optional[list[ChangeEntry]] = Field(default=None, description="""Ordered history of changes to this metric definition.""", json_schema_extra = { "linkml_meta": {'domain_of': ['Metric']} })
 
     @field_validator('name')
     def pattern_name(cls, v):
@@ -256,6 +270,19 @@ class Metric(ConfiguredBaseModel):
             raise ValueError(err_msg)
         return v
 
+    @field_validator('version')
+    def pattern_version(cls, v):
+        pattern=re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        if isinstance(v, list):
+            for element in v:
+                if isinstance(element, str) and not pattern.search(element):
+                    err_msg = f"Invalid version format: {element}"
+                    raise ValueError(err_msg)
+        elif isinstance(v, str) and not pattern.search(v):
+            err_msg = f"Invalid version format: {v}"
+            raise ValueError(err_msg)
+        return v
+
 
 # Model rebuild
 # see https://pydantic-docs.helpmanual.io/usage/models/#rebuilding-a-model
@@ -265,4 +292,5 @@ Join.model_rebuild()
 Dimension.model_rebuild()
 Measure.model_rebuild()
 Filter.model_rebuild()
+ChangeEntry.model_rebuild()
 Metric.model_rebuild()

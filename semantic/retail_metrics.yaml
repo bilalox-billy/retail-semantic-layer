@@ -78,6 +78,12 @@ metrics:
   synonyms: [ revenue, sales, turnover ]
   aliases: [ revenue, total_revenue ]
   unit: EUR
+  version: "1.0.0"
+  changelog:
+  - version: "1.0.0"
+    date: "2026-12-17"
+    author: finance
+    change: Initial certified version. Filters to COMPLETED orders only, excludes shipping.
 - name: order_count
   label: Completed orders
   description: Number of completed orders.
@@ -87,6 +93,7 @@ metrics:
   owner: finance
   concept: rtl:OrderVolume
   synonyms: [ orders, number of orders ]
+  version: "1.0.0"
 - name: average_order_value
   label: Average order value
   description: Net revenue divided by the number of completed orders.
@@ -98,6 +105,7 @@ metrics:
   concept: rtl:AverageOrderValue
   synonyms: [ AOV, basket size ]
   unit: EUR
+  version: "1.0.0"
 - name: active_customers
   label: Active customerss
   description: Distinct customers with at least one completed order in the period.
@@ -107,6 +115,7 @@ metrics:
   owner: marketing
   concept: rtl:ActiveCustomerCount
   synonyms: [ buyers ]
+  version: "1.0.0"
 - name: return_rate
   label: Return rate
   description: Returned orders as a share of completed plus returned orders.
@@ -116,3 +125,4 @@ metrics:
   status: DRAFT
   owner: operations
   concept: rtl:ReturnRate
+  version: "1.0.0"
