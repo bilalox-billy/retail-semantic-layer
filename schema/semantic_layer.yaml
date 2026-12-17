@@ -27,6 +27,10 @@ classes:
       data_schema:
         description: Path to the LinkML data schema whose classes are the physical tables.
         required: true
+      column_resolver:
+        range: ColumnResolverType
+        description: Which resolver to use for column discovery. Defaults to 'linkml'.
+        ifabsent: string(linkml)
       entities:
         range: Entity
         multivalued: true
@@ -147,7 +151,6 @@ classes:
         required: true
         description: Human-readable description of what changed and why.
 
-
   Metric:
     description: A governed business metric that people and agents query by name.
     class_uri: sl:Metric
@@ -223,6 +226,14 @@ classes:
             required: true
 
 enums:
+  ColumnResolverType:
+    permissible_values:
+      linkml:
+        description: "Read columns from a LinkML YAML data schema (default)."
+      db_introspect:
+        description: "Discover columns by querying PostgreSQL information_schema."
+      dbt:
+        description: "Read columns from a dbt schema.yml file."
   Cardinality:
     permissible_values:
       MANY_TO_ONE:
