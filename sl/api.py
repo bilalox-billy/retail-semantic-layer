@@ -1,0 +1,347 @@
+"""
+TICKET-008: FastAPI service skeleton.
+
+The SemanticLayerCompiler is loaded once at startup and shared across all
+requests. The catalog (RDF graph + SPARQL) is also loaded once.
+
+Run with:
+    uv run uvicorn sl.api:app --reload --port 8000
+"""
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Any, Optional
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from sl.compiler import SemanticLayerCompiler, SemanticLayerError
+from sl.config import BUILD, ONTOLOGY, SL_SCHEMA
+
+logger = logging.getLogger(__name__)
+
+
+# ── Singleton state ───────────────────────────────────────────────────────────
+# These are populated once at startup by the lifespan handler.
+
+_compiler: SemanticLayerCompiler | None = None
+_graph = None       # rdflib Graph — the merged ontology + metrics graph
+
+
+def get_compiler() -> SemanticLayerCompiler:
+    if _compiler is None:
+        raise RuntimeError("Compiler not initialised — lifespan did not run")
+    return _compiler
+
+
+def get_graph():
+    if _graph is None:
+        raise RuntimeError("RDF graph not initialised — lifespan did not run")
+    return _graph
+
+
+# ── Lifespan (startup / shutdown) ─────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Load the compiler and RDF catalog once at startup."""
+    global _compiler, _graph
+
+    logger.info("Loading SemanticLayerCompiler...")
+    _compiler = SemanticLayerCompiler()
+    logger.info("Compiler loaded: %d metrics", len(_compiler.metrics))
+
+    logger.info("Loading RDF catalog...")
+    _graph = _build_graph(_compiler)
+    logger.info("RDF graph loaded: %d triples", len(_graph))
+
+    yield   # server runs here
+
+    # Shutdown: nothing to clean up for now
+    logger.info("Shutting down API")
+
+
+def _build_graph(sl: SemanticLayerCompiler):
+    """Build the same merged RDF graph as catalog.py, but inline."""
+    from rdflib import Graph, Literal, Namespace, RDF, URIRef
+    from rdflib.namespace import DCTERMS, SKOS
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    SL_NS = Namespace("https://example.org/semantic-layer/")
+    sv = SchemaView(str(SL_SCHEMA))
+    expand = lambda curie: URIRef(sv.expand_curie(curie))
+
+    g = Graph().parse(ONTOLOGY)
+    g.bind("sl", SL_NS)
+    g.bind("rtl", Namespace("https://example.org/retail/ontology#"))
+
+    for m in sl.metrics.values():
+        node = SL_NS[f"metric/{m.name}"]
+        g.add((node, RDF.type, SL_NS.Metric))
+        g.add((node, SL_NS.name, Literal(m.name)))
+        g.add((node, SKOS.prefLabel, Literal(m.label)))
+        g.add((node, SKOS.definition, Literal(m.description)))
+        g.add((node, SL_NS.status, Literal(m.status)))
+        g.add((node, DCTERMS.creator, Literal(m.owner)))
+        g.add((node, SL_NS.implementsConcept, expand(m.concept)))
+        for s in m.synonyms or []:
+            g.add((node, SKOS.altLabel, Literal(s)))
+
+    return g
+
+
+# ── App ───────────────────────────────────────────────────────────────────────
+
+app = FastAPI(
+    title="Semantic Layer API",
+    description="Query certified business metrics. Generated SQL is dialect-aware and governance-gated.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],       # tighten in production (TICKET-015)
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ── Request / response models ─────────────────────────────────────────────────
+
+class CompileRequest(BaseModel):
+    metrics: list[str]
+    dimensions: list[str] = []
+    grain: str = "month"
+    where: dict[str, str] = {}
+    allow_draft: bool = False
+
+
+class CompileResponse(BaseModel):
+    sql: str
+
+
+class QueryRequest(BaseModel):
+    metrics: list[str]
+    dimensions: list[str] = []
+    grain: str = "month"
+    where: dict[str, str] = {}
+    allow_draft: bool = False
+
+
+class QueryResponse(BaseModel):
+    sql: str
+    columns: list[str]
+    rows: list[list[Any]]
+
+
+class MetricSummary(BaseModel):
+    name: str
+    label: str
+    status: str
+    owner: str
+    version: str
+    type: str
+    concept: str
+    unit: Optional[str] = None
+
+
+class MetricDetail(MetricSummary):
+    description: str
+    synonyms: list[str]
+    aliases: list[str]
+    concept_definition: Optional[str] = None
+
+
+class GapItem(BaseModel):
+    concept_label: str
+    concept_uri: str
+    has_approved_metric: bool
+    metric_name: Optional[str] = None
+
+
+class ConceptItem(BaseModel):
+    uri: str
+    label: str
+    definition: Optional[str] = None
+
+
+# ── Endpoints ─────────────────────────────────────────────────────────────────
+
+@app.get("/metrics", response_model=list[MetricSummary], tags=["Metrics"])
+def list_metrics():
+    """List all metrics with their governance status."""
+    sl = get_compiler()
+    return [
+        MetricSummary(
+            name=m.name,
+            label=m.label,
+            status=m.status,
+            owner=m.owner,
+            version=getattr(m, "version", "unversioned"),
+            type=m.type,
+            concept=m.concept,
+            unit=getattr(m, "unit", None),
+        )
+        for m in sl.metrics.values()
+    ]
+
+
+@app.get("/metrics/{name}", response_model=MetricDetail, tags=["Metrics"])
+def get_metric(name: str):
+    """Full metric detail including concept definition from the ontology."""
+    sl = get_compiler()
+    g = get_graph()
+
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+
+    m = sl.metrics[name]
+
+    # Look up the concept's skos:definition from the RDF graph
+    from rdflib import Literal as RDFLiteral
+    from rdflib.namespace import SKOS
+    from linkml_runtime.utils.schemaview import SchemaView
+    from rdflib import URIRef
+
+    sv = SchemaView(str(SL_SCHEMA))
+    concept_uri = URIRef(sv.expand_curie(m.concept))
+    concept_def = g.value(concept_uri, SKOS.definition)
+
+    return MetricDetail(
+        name=m.name,
+        label=m.label,
+        description=m.description,
+        status=m.status,
+        owner=m.owner,
+        version=getattr(m, "version", "unversioned"),
+        type=m.type,
+        concept=m.concept,
+        unit=getattr(m, "unit", None),
+        synonyms=list(m.synonyms or []),
+        aliases=list(getattr(m, "aliases", None) or []),
+        concept_definition=str(concept_def) if concept_def else None,
+    )
+
+
+@app.post("/compile", response_model=CompileResponse, tags=["Query"])
+def compile_metrics(req: CompileRequest):
+    """Compile a metric query to SQL without executing it.
+    Useful for previewing SQL before running, or for embedding in BI tools.
+    """
+    sl = get_compiler()
+    try:
+        sql = sl.compile(
+            metrics=req.metrics,
+            dimensions=req.dimensions,
+            grain=req.grain,
+            where=req.where,
+            allow_draft=req.allow_draft,
+        )
+        return CompileResponse(sql=sql)
+    except SemanticLayerError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/query", response_model=QueryResponse, tags=["Query"])
+def query_metrics(req: QueryRequest):
+    """Compile and execute a metric query. Returns SQL, column names, and rows."""
+    sl = get_compiler()
+    try:
+        sql = sl.compile(
+            metrics=req.metrics,
+            dimensions=req.dimensions,
+            grain=req.grain,
+            where=req.where,
+            allow_draft=req.allow_draft,
+        )
+        cols, rows = sl.run(sql)
+        return QueryResponse(
+            sql=sql,
+            columns=list(cols),
+            rows=[list(row) for row in rows],
+        )
+    except SemanticLayerError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.get("/governance/gaps", response_model=list[GapItem], tags=["Governance"])
+def governance_gaps():
+    """Return all SKOS KPI concepts with their metric coverage status.
+    Concepts without an APPROVED metric are the governance gaps.
+    """
+    g = get_graph()
+
+    PREFIXES = """
+    PREFIX sl:   <https://example.org/semantic-layer/>
+    PREFIX rtl:  <https://example.org/retail/ontology#>
+    PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+    """
+
+    # All concepts in the KPI scheme
+    q_all = PREFIXES + """
+    SELECT ?concept ?label WHERE {
+        ?concept a skos:Concept ;
+                 skos:inScheme rtl:KpiScheme ;
+                 skos:prefLabel ?label .
+    }"""
+
+    # Concepts that have an APPROVED metric
+    q_covered = PREFIXES + """
+    SELECT ?concept ?metricName WHERE {
+        ?m sl:implementsConcept ?concept ;
+           sl:status "APPROVED" ;
+           sl:name ?metricName .
+    }"""
+
+    covered = {
+        str(r.concept): str(r.metricName)
+        for r in g.query(q_covered)
+    }
+
+    gaps = []
+    for r in g.query(q_all):
+        uri = str(r.concept)
+        metric_name = covered.get(uri)
+        gaps.append(GapItem(
+            concept_label=str(r.label),
+            concept_uri=uri,
+            has_approved_metric=metric_name is not None,
+            metric_name=metric_name,
+        ))
+
+    return sorted(gaps, key=lambda x: (not x.has_approved_metric, x.concept_label))
+
+
+@app.get("/ontology/concepts", response_model=list[ConceptItem], tags=["Ontology"])
+def list_concepts():
+    """List all SKOS concepts from the ontology for use in UI dropdowns."""
+    g = get_graph()
+
+    from rdflib.namespace import SKOS
+
+    PREFIXES = """
+    PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+    PREFIX rtl:  <https://example.org/retail/ontology#>
+    """
+
+    q = PREFIXES + """
+    SELECT ?concept ?label ?definition WHERE {
+        ?concept a skos:Concept ;
+                 skos:inScheme rtl:KpiScheme ;
+                 skos:prefLabel ?label .
+        OPTIONAL { ?concept skos:definition ?definition }
+    }
+    ORDER BY ?label"""
+
+    return [
+        ConceptItem(
+            uri=str(r.concept),
+            label=str(r.label),
+            definition=str(r.definition) if r.definition else None,
+        )
+        for r in g.query(q)
+    ]
