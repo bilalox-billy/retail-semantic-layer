@@ -10,6 +10,8 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://semantic:semantic@localhost:5432/retail"
 )
 
+API_PORT = int(os.getenv("API_PORT", "8000"))
+
 ONTOLOGY = ROOT / "ontology" / "retail.ttl"
 DATA_SCHEMA = ROOT / "schema" / "retail.yaml"
 DATASET_SCHEMA = ROOT / "schema" / "retail_dataset.yaml"
