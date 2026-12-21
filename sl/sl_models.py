@@ -89,6 +89,25 @@ linkml_meta = LinkMLMeta({'default_prefix': 'sl',
      'source_file': 'schema\\semantic_layer.yaml',
      'title': 'Semantic layer metamodel'} )
 
+class DialectType(str, Enum):
+    postgresql = "postgresql"
+    """
+    PostgreSQL — the default dialect.
+    """
+    duckdb = "duckdb"
+    """
+    DuckDB in-process analytical database.
+    """
+    bigquery = "bigquery"
+    """
+    Google BigQuery.
+    """
+    snowflake = "snowflake"
+    """
+    Snowflake Data Cloud.
+    """
+
+
 class ColumnResolverType(str, Enum):
     linkml = "linkml"
     """
@@ -157,6 +176,7 @@ class SemanticLayer(ConfiguredBaseModel):
     description: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer', 'Dimension', 'Measure', 'Metric']} })
     data_schema: str = Field(default=..., description="""Path to the LinkML data schema whose classes are the physical tables.""", json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
     column_resolver: Optional[ColumnResolverType] = Field(default=ColumnResolverType("linkml"), description="""Which resolver to use for column discovery. Defaults to 'linkml'.""", json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer'], 'ifabsent': 'string(linkml)'} })
+    dialect: Optional[DialectType] = Field(default=DialectType("postgresql"), description="""SQL dialect to generate. Defaults to 'postgresql'.""", json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer'], 'ifabsent': 'string(postgresql)'} })
     entities: list[Entity] = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
     dimensions: Optional[list[Dimension]] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
     measures: Optional[list[Measure]] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
