@@ -233,7 +233,7 @@ enums:
   DialectType:
     permissible_values:
       postgresql:
-        description: "PostgreSQL — the default dialect."
+        description: "PostgreSQL - the default dialect."
       duckdb:
         description: "DuckDB in-process analytical database."
       bigquery:

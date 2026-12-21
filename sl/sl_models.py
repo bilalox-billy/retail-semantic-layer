@@ -92,7 +92,7 @@ linkml_meta = LinkMLMeta({'default_prefix': 'sl',
 class DialectType(str, Enum):
     postgresql = "postgresql"
     """
-    PostgreSQL — the default dialect.
+    PostgreSQL - the default dialect.
     """
     duckdb = "duckdb"
     """
