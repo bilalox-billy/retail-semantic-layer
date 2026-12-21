@@ -31,6 +31,10 @@ classes:
         range: ColumnResolverType
         description: Which resolver to use for column discovery. Defaults to 'linkml'.
         ifabsent: string(linkml)
+      dialect:
+        range: DialectType
+        description: "SQL dialect to generate. Defaults to 'postgresql'."
+        ifabsent: string(postgresql)
       entities:
         range: Entity
         multivalued: true
@@ -226,6 +230,16 @@ classes:
             required: true
 
 enums:
+  DialectType:
+    permissible_values:
+      postgresql:
+        description: "PostgreSQL — the default dialect."
+      duckdb:
+        description: "DuckDB in-process analytical database."
+      bigquery:
+        description: "Google BigQuery."
+      snowflake:
+        description: "Snowflake Data Cloud."
   ColumnResolverType:
     permissible_values:
       linkml:
