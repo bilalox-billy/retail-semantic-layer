@@ -89,6 +89,21 @@ linkml_meta = LinkMLMeta({'default_prefix': 'sl',
      'source_file': 'schema\\semantic_layer.yaml',
      'title': 'Semantic layer metamodel'} )
 
+class ColumnResolverType(str, Enum):
+    linkml = "linkml"
+    """
+    Read columns from a LinkML YAML data schema (default).
+    """
+    db_introspect = "db_introspect"
+    """
+    Discover columns by querying PostgreSQL information_schema.
+    """
+    dbt = "dbt"
+    """
+    Read columns from a dbt schema.yml file.
+    """
+
+
 class Cardinality(str, Enum):
     MANY_TO_ONE = "MANY_TO_ONE"
     """
@@ -141,6 +156,7 @@ class SemanticLayer(ConfiguredBaseModel):
     name: str = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer', 'Entity', 'Dimension', 'Measure', 'Metric']} })
     description: Optional[str] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer', 'Dimension', 'Measure', 'Metric']} })
     data_schema: str = Field(default=..., description="""Path to the LinkML data schema whose classes are the physical tables.""", json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
+    column_resolver: Optional[ColumnResolverType] = Field(default=ColumnResolverType("linkml"), description="""Which resolver to use for column discovery. Defaults to 'linkml'.""", json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer'], 'ifabsent': 'string(linkml)'} })
     entities: list[Entity] = Field(default=..., json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
     dimensions: Optional[list[Dimension]] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })
     measures: Optional[list[Measure]] = Field(default=None, json_schema_extra = { "linkml_meta": {'domain_of': ['SemanticLayer']} })

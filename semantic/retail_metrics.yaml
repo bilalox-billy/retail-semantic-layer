@@ -2,6 +2,7 @@
 name: retail
 description: Certified sales metrics for the retail business.
 data_schema: schema/retail.yaml
+column_resolver: linkml
 
 entities:
 - name: order_items
