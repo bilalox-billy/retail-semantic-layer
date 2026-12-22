@@ -33,7 +33,7 @@ function Field({ label, children }) {
   )
 }
 
-export default function MetricDetail({ name, onBack }) {
+export default function MetricDetail({ name, onBack, onEdit }) {
   const [metric, setMetric] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -84,9 +84,19 @@ export default function MetricDetail({ name, onBack }) {
             {metric.name}
           </code>
         </div>
-        <div style={{ fontSize: 12, color: '#9ca3af', textAlign: 'right', marginTop: 4 }}>
-          <div>version <strong style={{ color: '#374151' }}>v{metric.version}</strong></div>
-          <div style={{ marginTop: 2 }}>owned by <strong style={{ color: '#374151' }}>{metric.owner}</strong></div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ fontSize: 12, color: '#9ca3af', textAlign: 'right' }}>
+            <div>version <strong style={{ color: '#374151' }}>v{metric.version}</strong></div>
+            <div style={{ marginTop: 2 }}>owned by <strong style={{ color: '#374151' }}>{metric.owner}</strong></div>
+          </div>
+          {onEdit && (
+            <button onClick={() => onEdit(metric)} style={{
+              padding: '7px 14px', borderRadius: 8, border: '1px solid #d1d5db',
+              background: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: '#374151',
+            }}>
+              ✏️ Edit
+            </button>
+          )}
         </div>
       </div>
 
