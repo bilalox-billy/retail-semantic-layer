@@ -2,13 +2,41 @@ import { useState } from 'react'
 import MetricRegistry from './components/MetricRegistry.jsx'
 import MetricDetail from './components/MetricDetail.jsx'
 import MetricEditor from './components/MetricEditor.jsx'
+import GovernanceDashboard from './components/GovernanceDashboard.jsx'
 
 export default function App() {
-  // view: 'registry' | 'detail' | 'new' | 'edit'
-  const [view, setView]       = useState('registry')
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance'
+  const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)   // metric object for detail/edit
 
-  const goRegistry = () => { setView('registry'); setSelected(null) }
+  const goRegistry   = () => { setView('registry');   setSelected(null) }
+  const goGovernance = () => { setView('governance');  setSelected(null) }
+
+  // Called by GovernanceDashboard when user clicks "Assign owner →" on a gap
+  const handleCreateForConcept = (conceptUri, conceptLabel) => {
+    setSelected({ _prefill_concept: conceptUri, _prefill_concept_label: conceptLabel })
+    setView('new')
+  }
+
+  // Called by GovernanceDashboard when user clicks "View metric →"
+  const handleViewMetric = (name) => {
+    setSelected({ name })
+    setView('detail')
+  }
+
+  const navBtn = (label, active, onClick) => (
+    <button
+      onClick={onClick}
+      style={{
+        padding: '6px 14px', borderRadius: 6, fontSize: 13, fontWeight: 600,
+        cursor: 'pointer', border: 'none',
+        background: active ? '#fff' : 'transparent',
+        color: active ? '#1a1a2e' : 'rgba(255,255,255,0.65)',
+      }}
+    >
+      {label}
+    </button>
+  )
 
   return (
     <div style={{ minHeight: '100vh', background: '#f5f6fa' }}>
@@ -21,35 +49,52 @@ export default function App() {
         justifyContent: 'space-between',
         boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.5px', cursor: 'pointer' }}
-            onClick={goRegistry}>
+        {/* Left: logo + nav */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span
+            style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.5px', cursor: 'pointer' }}
+            onClick={goRegistry}
+          >
             ⬡ Semantic Layer
           </span>
-          <span style={{ opacity: 0.4, margin: '0 8px' }}>|</span>
-          <span style={{ opacity: 0.7, fontSize: 14 }}>
-            {view === 'registry' && 'Metric Registry'}
-            {view === 'detail' && selected?.name}
-            {view === 'new' && 'New Metric'}
-            {view === 'edit' && `Edit — ${selected?.name}`}
-          </span>
+          <span style={{ opacity: 0.3, margin: '0 12px' }}>|</span>
+          {navBtn('Metrics',    view === 'registry',   goRegistry)}
+          {navBtn('Governance', view === 'governance', goGovernance)}
         </div>
 
-        {view === 'registry' && (
-          <button onClick={() => setView('new')} style={{
-            padding: '7px 16px', borderRadius: 8,
-            background: '#fff', color: '#1a1a2e',
-            border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
-          }}>
-            + New Metric
-          </button>
-        )}
+        {/* Right: breadcrumb + action */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={{ opacity: 0.6, fontSize: 13 }}>
+            {view === 'registry'   && ''}
+            {view === 'governance' && ''}
+            {view === 'detail'     && selected?.name}
+            {view === 'new'        && 'New Metric'}
+            {view === 'edit'       && `Edit — ${selected?.name}`}
+          </span>
+
+          {view === 'registry' && (
+            <button onClick={() => setView('new')} style={{
+              padding: '7px 16px', borderRadius: 8,
+              background: '#fff', color: '#1a1a2e',
+              border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
+            }}>
+              + New Metric
+            </button>
+          )}
+        </div>
       </header>
 
       <main style={{ maxWidth: 1100, margin: '0 auto', padding: '32px 24px' }}>
         {view === 'registry' && (
           <MetricRegistry
             onSelect={(name) => { setSelected({ name }); setView('detail') }}
+          />
+        )}
+
+        {view === 'governance' && (
+          <GovernanceDashboard
+            onCreateForConcept={handleCreateForConcept}
+            onViewMetric={handleViewMetric}
           />
         )}
 
@@ -64,6 +109,7 @@ export default function App() {
         {view === 'new' && (
           <MetricEditor
             existing={null}
+            prefillConcept={selected?._prefill_concept}
             onSaved={goRegistry}
             onCancel={goRegistry}
           />
