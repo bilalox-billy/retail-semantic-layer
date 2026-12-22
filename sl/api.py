@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from sl.compiler import SemanticLayerCompiler, SemanticLayerError
 from sl.config import BUILD, ONTOLOGY, SL_SCHEMA
+from sl.store import MetricStore, MetricStoreError
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 _compiler: SemanticLayerCompiler | None = None
 _graph = None       # rdflib Graph — the merged ontology + metrics graph
+_store: MetricStore | None = None
+
 
 
 def get_compiler() -> SemanticLayerCompiler:
@@ -36,11 +39,24 @@ def get_compiler() -> SemanticLayerCompiler:
         raise RuntimeError("Compiler not initialised — lifespan did not run")
     return _compiler
 
+def _reload_compiler() -> None:
+    """Reload the compiler and RDF graph from disk after a write operation."""
+    global _compiler, _graph
+    _compiler = SemanticLayerCompiler()
+    _graph = _build_graph(_compiler)
+    logger.info("Compiler reloaded: %d metrics", len(_compiler.metrics))
+
+
 
 def get_graph():
     if _graph is None:
         raise RuntimeError("RDF graph not initialised — lifespan did not run")
     return _graph
+
+def get_store() -> MetricStore:
+    if _store is None:
+       raise RuntimeError("MetricStore not initialised — lifespan did not run")
+    return _store
 
 
 # ── Lifespan (startup / shutdown) ─────────────────────────────────────────────
@@ -48,7 +64,7 @@ def get_graph():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load the compiler and RDF catalog once at startup."""
-    global _compiler, _graph
+    global _compiler, _graph, _store
 
     logger.info("Loading SemanticLayerCompiler...")
     _compiler = SemanticLayerCompiler()
@@ -57,6 +73,9 @@ async def lifespan(app: FastAPI):
     logger.info("Loading RDF catalog...")
     _graph = _build_graph(_compiler)
     logger.info("RDF graph loaded: %d triples", len(_graph))
+
+    _store = MetricStore()
+    logger.info("MetricStore ready")
 
     yield   # server runs here
 
@@ -167,6 +186,22 @@ class ConceptItem(BaseModel):
     uri: str
     label: str
     definition: Optional[str] = None
+
+class StatusUpdateRequest(BaseModel):
+    status: str           # "DRAFT", "APPROVED", or "DEPRECATED"
+    author: str           # email or name for git commit
+    reason: str           # free-text reason for the change
+
+
+class MetricUpdateRequest(BaseModel):
+    changes: dict[str, Any]   # field → new value
+    author: str
+    reason: str
+
+
+class CommitInfo(BaseModel):
+    sha: str
+    message: str
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -345,3 +380,66 @@ def list_concepts():
         )
         for r in g.query(q)
     ]
+
+@app.patch("/metrics/{name}/status", response_model=CommitInfo, tags=["Metrics"])
+def update_metric_status(name: str, req: StatusUpdateRequest):
+    """Change a metric's governance status (DRAFT / APPROVED / DEPRECATED).
+    Every change creates a git commit with the author and reason.
+    The in-memory compiler is reloaded automatically after the commit.
+    """
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+
+    store = get_store()
+    try:
+        sha = store.set_status(
+            name,
+            req.status,
+            author=req.author,
+            reason=req.reason,
+        )
+        _reload_compiler()   # reflect the change in memory immediately
+        return CommitInfo(sha=sha, message=f"{name} status -> {req.status}")
+    except MetricStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.patch("/metrics/{name}", response_model=CommitInfo, tags=["Metrics"])
+def update_metric(name: str, req: MetricUpdateRequest):
+    """Update one or more fields of an existing metric.
+    Structural fields (name, type, concept) cannot be changed here.
+    Every change creates a git commit.
+    """
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+
+    store = get_store()
+    try:
+        sha = store.update_metric(
+            name,
+            req.changes,
+            author=req.author,
+            reason=req.reason,
+        )
+        _reload_compiler()
+        changed = ", ".join(req.changes.keys())
+        return CommitInfo(sha=sha, message=f"{name} updated: {changed}")
+    except MetricStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.get("/metrics/{name}/history", response_model=list[dict], tags=["Metrics"])
+def metric_history(name: str, n: int = 10):
+    """Return the last n git commits that touched the metric definitions file."""
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+
+    store = get_store()
+    try:
+        return store.git_log(n=n)
+    except MetricStoreError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
