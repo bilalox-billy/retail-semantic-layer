@@ -176,3 +176,13 @@ metrics:
   owner: operations
   concept: rtl:ReturnRate
   version: 1.0.0
+- name: davg_shipping_fee
+  label: Average Shipping Fee
+  description: Mean shipping fee charged per completed order.
+  type: SIMPLE
+  status: DRAFT
+  owner: operations
+  concept: rtl:NetRevenue
+  version: 1.0.0
+  measure: net_line_revenue
+  unit: EUR

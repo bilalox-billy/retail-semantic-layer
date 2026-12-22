@@ -187,6 +187,29 @@ class ConceptItem(BaseModel):
     label: str
     definition: Optional[str] = None
 
+class CreateMetricRequest(BaseModel):
+    # Required fields
+    name: str
+    label: str
+    description: str
+    type: str                       # SIMPLE or RATIO
+    status: str = "DRAFT"
+    owner: str
+    concept: str                    # e.g. "rtl:NetRevenue"
+    version: str = "1.0.0"
+    # Type-specific
+    measure: Optional[str] = None           # SIMPLE
+    numerator: Optional[str] = None         # RATIO
+    denominator: Optional[str] = None       # RATIO
+    # Optional
+    unit: Optional[str] = None
+    synonyms: Optional[list[str]] = None
+    aliases: Optional[list[str]] = None
+    # Git commit metadata
+    author: str
+    reason: str
+
+
 class StatusUpdateRequest(BaseModel):
     status: str           # "DRAFT", "APPROVED", or "DEPRECATED"
     author: str           # email or name for git commit
@@ -380,6 +403,38 @@ def list_concepts():
         )
         for r in g.query(q)
     ]
+
+@app.post("/metrics", response_model=CommitInfo, status_code=201, tags=["Metrics"])
+def create_metric(req: CreateMetricRequest):
+    """Create a new metric and commit it to Git.
+    The in-memory compiler is reloaded after the commit.
+    """
+    # Build the metric dict — only include non-None optional fields
+    metric_data: dict = {
+        "name": req.name,
+        "label": req.label,
+        "description": req.description,
+        "type": req.type,
+        "status": req.status,
+        "owner": req.owner,
+        "concept": req.concept,
+        "version": req.version,
+    }
+    if req.measure:     metric_data["measure"]     = req.measure
+    if req.numerator:   metric_data["numerator"]   = req.numerator
+    if req.denominator: metric_data["denominator"] = req.denominator
+    if req.unit:        metric_data["unit"]        = req.unit
+    if req.synonyms:    metric_data["synonyms"]    = req.synonyms
+    if req.aliases:     metric_data["aliases"]     = req.aliases
+
+    store = get_store()
+    try:
+        sha = store.create_metric(metric_data, author=req.author, reason=req.reason)
+        _reload_compiler()
+        return CommitInfo(sha=sha, message=f"created metric: {req.name}")
+    except MetricStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
 
 @app.patch("/metrics/{name}/status", response_model=CommitInfo, tags=["Metrics"])
 def update_metric_status(name: str, req: StatusUpdateRequest):

@@ -191,6 +191,38 @@ class MetricStore:
         )
         return self._commit(message, author)
 
+    def create_metric(self, metric_data: dict, *, author: str, reason: str) -> str:
+        """Append a new metric to the definitions file and commit.
+
+        Args:
+            metric_data: dict with all required metric fields
+            author:      email/name for the git commit
+            reason:      commit message body
+
+        Returns:
+            The git commit SHA
+        """
+        required = {"name", "label", "description", "type", "status", "owner", "concept", "version"}
+        missing = required - set(metric_data)
+        if missing:
+            raise MetricStoreError(f"Missing required fields: {missing}")
+
+        name = metric_data["name"]
+        raw = self._load()
+
+        # Check for name collision
+        existing = [m["name"] for m in raw.get("metrics", [])]
+        if name in existing:
+            raise MetricStoreError(
+                f"Metric '{name}' already exists. Use PATCH /metrics/{name} to update it."
+            )
+
+        raw.setdefault("metrics", []).append(metric_data)
+        self._save(raw)
+
+        message = f"metric: add {name}\n\n{reason}"
+        return self._commit(message, author)
+
     # ── Read operations ───────────────────────────────────────────────────────
 
     def git_log(self, n: int = 10) -> list[dict]:
