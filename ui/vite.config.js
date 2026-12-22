@@ -8,7 +8,7 @@ export default defineConfig({
     proxy: {
       // Forward all /api/* calls to the FastAPI backend
       '/api': {
-        target: 'http://localhost:8000',
+        target: 'http://localhost:8001',
         rewrite: (path) => path.replace(/^\/api/, ''),
         changeOrigin: true,
       },

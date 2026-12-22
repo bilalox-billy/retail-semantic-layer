@@ -30,7 +30,7 @@ const selectStyle = (err) => ({ ...inputStyle(err), cursor: 'pointer' })
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export default function MetricEditor({ existing, onSaved, onCancel }) {
+export default function MetricEditor({ existing, prefillConcept, onSaved, onCancel }) {
   const isEdit = !!existing
 
   // Load concepts for the concept dropdown
@@ -50,7 +50,7 @@ export default function MetricEditor({ existing, onSaved, onCancel }) {
     type:        existing?.type        ?? 'SIMPLE',
     status:      existing?.status      ?? 'DRAFT',
     owner:       existing?.owner       ?? '',
-    concept:     existing?.concept     ?? '',
+    concept:     existing?.concept     ?? prefillConcept ?? '',
     version:     existing?.version     ?? '1.0.0',
     measure:     existing?.measure     ?? '',
     numerator:   existing?.numerator   ?? '',
