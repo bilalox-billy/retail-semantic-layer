@@ -1,73 +1,110 @@
-# The retail semantic layer. Validated against schema/semantic_layer.yaml.
 name: retail
 description: Certified sales metrics for the retail business.
 data_schema: schema/retail.yaml
 column_resolver: linkml
 dialect: postgresql
-
 entities:
 - name: order_items
   linkml_class: OrderItem
   ontology_class: rtl:OrderItem
   joins:
-  - { to_entity: orders, from_column: order_id, to_column: order_id, cardinality: MANY_TO_ONE }
-  - { to_entity: products, from_column: product_id, to_column: product_id, cardinality: MANY_TO_ONE }
+  - to_entity: orders
+    from_column: order_id
+    to_column: order_id
+    cardinality: MANY_TO_ONE
+  - to_entity: products
+    from_column: product_id
+    to_column: product_id
+    cardinality: MANY_TO_ONE
 - name: orders
   linkml_class: Order
   ontology_class: rtl:Order
   joins:
-  - { to_entity: customers, from_column: customer_id, to_column: customer_id, cardinality: MANY_TO_ONE }
+  - to_entity: customers
+    from_column: customer_id
+    to_column: customer_id
+    cardinality: MANY_TO_ONE
 - name: customers
   linkml_class: Customer
   ontology_class: rtl:Customer
   joins:
-  - { to_entity: regions, from_column: region_id, to_column: region_id, cardinality: MANY_TO_ONE }
+  - to_entity: regions
+    from_column: region_id
+    to_column: region_id
+    cardinality: MANY_TO_ONE
 - name: products
   linkml_class: Product
   ontology_class: rtl:Product
 - name: regions
   linkml_class: Region
   ontology_class: rtl:Region
-
 dimensions:
-- { name: order_date, entity: orders, expression: order_date, type: TIME, aliases: [ placed_at, date ] }
-- { name: order_status, entity: orders, expression: status, type: CATEGORICAL }
-- { name: customer_segment, entity: customers, expression: segment, type: CATEGORICAL }
-- { name: customer_region, entity: regions, expression: name, type: CATEGORICAL, ontology_property: rtl:locatedIn }
-- { name: product_category, entity: products, expression: category, type: CATEGORICAL }
-
+- name: order_date
+  entity: orders
+  expression: order_date
+  type: TIME
+  aliases:
+  - placed_at
+  - date
+- name: order_status
+  entity: orders
+  expression: status
+  type: CATEGORICAL
+- name: customer_segment
+  entity: customers
+  expression: segment
+  type: CATEGORICAL
+- name: customer_region
+  entity: regions
+  expression: name
+  type: CATEGORICAL
+  ontology_property: rtl:locatedIn
+- name: product_category
+  entity: products
+  expression: category
+  type: CATEGORICAL
 measures:
 - name: net_line_revenue
   entity: order_items
   aggregation: SUM
   expression: quantity * unit_price - discount
   filters:
-  - { dimension: order_status, values: [ COMPLETED ] }
+  - dimension: order_status
+    values:
+    - COMPLETED
 - name: completed_orders
   entity: orders
   aggregation: COUNT_DISTINCT
   expression: order_id
   filters:
-  - { dimension: order_status, values: [ COMPLETED ] }
+  - dimension: order_status
+    values:
+    - COMPLETED
 - name: buying_customers
   entity: orders
   aggregation: COUNT_DISTINCT
   expression: customer_id
   filters:
-  - { dimension: order_status, values: [ COMPLETED ] }
+  - dimension: order_status
+    values:
+    - COMPLETED
 - name: returned_orders
   entity: orders
   aggregation: COUNT_DISTINCT
   expression: order_id
   filters:
-  - { dimension: order_status, values: [ RETURNED ] }
+  - dimension: order_status
+    values:
+    - RETURNED
 - name: closed_orders
   entity: orders
   aggregation: COUNT_DISTINCT
   expression: order_id
   filters:
-  - { dimension: order_status, values: [ COMPLETED, RETURNED ] }
-
+  - dimension: order_status
+    values:
+    - COMPLETED
+    - RETURNED
 metrics:
 - name: net_revenue
   label: Net revenue
@@ -77,15 +114,21 @@ metrics:
   status: APPROVED
   owner: finance
   concept: rtl:NetRevenue
-  synonyms: [ revenue, sales, turnover ]
-  aliases: [ revenue, total_revenue ]
+  synonyms:
+  - revenue
+  - sales
+  - turnover
+  aliases:
+  - revenue
+  - total_revenue
   unit: EUR
-  version: "1.0.0"
+  version: 1.0.0
   changelog:
-  - version: "1.0.0"
-    date: "2026-12-17"
+  - version: 1.0.0
+    date: '2026-12-17'
     author: finance
-    change: Initial certified version. Filters to COMPLETED orders only, excludes shipping.
+    change: Initial certified version. Filters to COMPLETED orders only, excludes
+      shipping.
 - name: order_count
   label: Completed orders
   description: Number of completed orders.
@@ -94,8 +137,10 @@ metrics:
   status: APPROVED
   owner: finance
   concept: rtl:OrderVolume
-  synonyms: [ orders, number of orders ]
-  version: "1.0.0"
+  synonyms:
+  - orders
+  - number of orders
+  version: 1.0.0
 - name: average_order_value
   label: Average order value
   description: Net revenue divided by the number of completed orders.
@@ -105,9 +150,11 @@ metrics:
   status: APPROVED
   owner: finance
   concept: rtl:AverageOrderValue
-  synonyms: [ AOV, basket size ]
+  synonyms:
+  - AOV
+  - basket size
   unit: EUR
-  version: "1.0.0"
+  version: 1.0.0
 - name: active_customers
   label: Active customerss
   description: Distinct customers with at least one completed order in the period.
@@ -116,15 +163,16 @@ metrics:
   status: APPROVED
   owner: marketing
   concept: rtl:ActiveCustomerCount
-  synonyms: [ buyers ]
-  version: "1.0.0"
+  synonyms:
+  - buyers
+  version: 1.0.0
 - name: return_rate
   label: Return rate
   description: Returned orders as a share of completed plus returned orders.
   type: RATIO
   numerator: returned_orders
   denominator: closed_orders
-  status: DRAFT
+  status: APPROVED
   owner: operations
   concept: rtl:ReturnRate
-  version: "1.0.0"
+  version: 1.0.0

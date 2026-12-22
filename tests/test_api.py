@@ -201,3 +201,60 @@ def test_openapi_schema_available(client):
     assert "paths" in schema
     assert "/metrics" in schema["paths"]
     assert "/query" in schema["paths"]
+
+# ── PATCH /metrics/{name}/status ─────────────────────────────────────────────
+
+def test_patch_status_unknown_metric_returns_404(client):
+    resp = client.patch("/metrics/nonexistent/status", json={
+        "status": "APPROVED",
+        "author": "test@example.com",
+        "reason": "test",
+    })
+    assert resp.status_code == 404
+
+
+def test_patch_status_invalid_value_returns_422(client):
+    resp = client.patch("/metrics/return_rate/status", json={
+        "status": "PUBLISHED",   # not a valid status
+        "author": "test@example.com",
+        "reason": "test",
+    })
+    assert resp.status_code == 422
+
+
+def test_patch_status_same_value_returns_422(client):
+    """Trying to set the same status it already has should return 422."""
+    # return_rate is currently DRAFT — trying to set it to DRAFT again should fail
+    resp = client.patch("/metrics/return_rate/status", json={
+        "status": "DRAFT",
+        "author": "test@example.com",
+        "reason": "no change",
+    })
+    assert resp.status_code == 422
+    assert "already has status" in resp.json()["detail"]
+
+
+# ── PATCH /metrics/{name} ─────────────────────────────────────────────────────
+
+def test_patch_metric_readonly_field_returns_422(client):
+    """Changing 'name' should be blocked."""
+    resp = client.patch("/metrics/net_revenue", json={
+        "changes": {"name": "revenue"},
+        "author": "test@example.com",
+        "reason": "rename attempt",
+    })
+    assert resp.status_code == 422
+    assert "cannot be changed" in resp.json()["detail"]
+
+
+# ── GET /metrics/{name}/history ───────────────────────────────────────────────
+
+def test_metric_history_returns_list(client):
+    resp = client.get("/metrics/net_revenue/history")
+    assert resp.status_code == 200
+    assert isinstance(resp.json(), list)
+
+
+def test_metric_history_unknown_metric_returns_404(client):
+    resp = client.get("/metrics/nonexistent/history")
+    assert resp.status_code == 404
