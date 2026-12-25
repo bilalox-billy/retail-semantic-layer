@@ -104,6 +104,14 @@ measures:
   - dimension: order_status
     values:
     - COMPLETED
+- name: shipping_fee
+  entity: orders
+  aggregation: AVG
+  expression: shipping_fee
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
     - RETURNED
 metrics:
 - name: net_revenue
@@ -156,7 +164,7 @@ metrics:
   unit: EUR
   version: 1.0.0
 - name: active_customers
-  label: Active customerss
+  label: Active customers
   description: Distinct customers with at least one completed order in the period.
   type: SIMPLE
   measure: buying_customers
@@ -176,13 +184,13 @@ metrics:
   owner: operations
   concept: rtl:ReturnRate
   version: 1.0.0
-- name: davg_shipping_fee
+- name: avg_shipping_fee
   label: Average Shipping Fee
   description: Mean shipping fee charged per completed order.
   type: SIMPLE
-  status: DRAFT
+  status: APPROVED
   owner: operations
-  concept: rtl:NetRevenue
+  concept: rtl:AvgShippingFee
   version: 1.0.0
-  measure: net_line_revenue
+  measure: shipping_fee
   unit: EUR
