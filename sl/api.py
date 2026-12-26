@@ -81,6 +81,10 @@ async def lifespan(app: FastAPI):
     _store = MetricStore()
     logger.info("MetricStore ready")
 
+    # TICKET-020: initialise OpenTelemetry (no-op when OTEL_ENABLED=0)
+    from sl.telemetry import setup_telemetry
+    setup_telemetry()
+
     yield   # server runs here
 
     # Shutdown: nothing to clean up for now
@@ -1666,4 +1670,57 @@ def dbt_entities_delete(
     if removed:
         _reload_compiler()
     return {"removed": removed}
+
+
+# ── TICKET-020: telemetry status endpoint ─────────────────────────────────────
+
+@app.get("/telemetry/status", tags=["Observability"])
+def telemetry_status_endpoint():
+    """
+    Return OpenTelemetry configuration and runtime status.
+
+    Reports whether OTel is enabled, which exporter is active, the OTLP
+    endpoint, and a link to the Jaeger UI when running in OTLP mode.
+    Also includes in-memory store size (always active, no config needed).
+
+    Enable OTel export by restarting the API with:
+        OTEL_ENABLED=1 OTEL_EXPORTER=console   # spans to stdout
+        OTEL_ENABLED=1 OTEL_EXPORTER=otlp      # spans to Jaeger / Tempo
+    """
+    from sl.telemetry import telemetry_status
+    return telemetry_status()
+
+
+@app.get("/telemetry/spans", tags=["Observability"])
+def telemetry_spans(
+    operation: Optional[str] = Query(None, description="Filter: 'sl.compile' or 'sl.run'"),
+    limit:     int           = Query(50,   ge=1, le=200),
+    errors_only: bool        = Query(False),
+):
+    """
+    Return recent spans from the in-memory span store (newest first).
+
+    The in-memory store is always active regardless of OTEL_ENABLED — it
+    captures the last 200 compile/run calls and powers the UI dashboard.
+
+    Query params:
+      operation   — filter to 'sl.compile' or 'sl.run'
+      limit       — max spans to return (default 50, max 200)
+      errors_only — only return spans where status=error
+    """
+    from sl.telemetry import get_spans
+    spans = get_spans(operation=operation, limit=limit, errors_only=errors_only)
+    return {"total": len(spans), "spans": spans}
+
+
+@app.get("/telemetry/stats", tags=["Observability"])
+def telemetry_stats():
+    """
+    Return aggregate statistics computed from the in-memory span store.
+
+    Includes: compile/run counts, avg and p95 latencies, error count,
+    governance gate trigger count, and top-5 most-queried metrics.
+    """
+    from sl.telemetry import get_stats
+    return get_stats()
 
