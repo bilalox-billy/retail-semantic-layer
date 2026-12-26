@@ -744,6 +744,241 @@ def metric_lineage(name: str):
     }
 
 
+@app.get("/metrics/{name}/impact", tags=["Governance"])
+def metric_impact(name: str):
+    """
+    TICKET-017: Scan all project artifacts for references to this metric.
+
+    Checks (in order):
+      1. PostgreSQL views whose definition contains the metric name
+      2. build/agent_context.json  (if present)
+      3. Other metrics that share a measure with this one
+      4. Doc / YAML files in the project tree
+      5. Git commits that reference this metric
+
+    Returns a risk level (HIGH / MEDIUM / LOW / NONE), a list of artifacts,
+    and a step-by-step deprecation checklist.
+    """
+    import glob as _glob
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+
+    m = sl.metrics[name]
+    artifacts: list[dict] = []
+    root = BUILD.parent   # project root (parent of build/)
+
+    # ── 1. PostgreSQL views ───────────────────────────────────────────────────
+    try:
+        import psycopg
+        from sl.config import DATABASE_URL
+        with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:
+            rows = conn.execute(
+                """
+                SELECT table_schema, table_name, view_definition
+                FROM information_schema.views
+                WHERE table_schema NOT IN ('information_schema', 'pg_catalog')
+                  AND LOWER(view_definition) LIKE LOWER(%s)
+                ORDER BY table_schema, table_name
+                """,
+                (f"%{name}%",),
+            ).fetchall()
+            for schema, view_name, defn in rows:
+                # Extract a small snippet around the match
+                lower_defn = (defn or "").lower()
+                idx = lower_defn.find(name.lower())
+                snippet = defn[max(0, idx - 40):idx + len(name) + 40].strip() if idx >= 0 else ""
+                artifacts.append({
+                    "type":    "postgres_view",
+                    "name":    view_name,
+                    "schema":  schema,
+                    "detail":  f"View '{schema}.{view_name}' references '{name}' in its SQL definition",
+                    "risk":    "HIGH",
+                    "snippet": f"…{snippet}…" if snippet else None,
+                })
+    except Exception as exc:
+        artifacts.append({
+            "type":   "scan_warning",
+            "name":   "PostgreSQL Views",
+            "detail": f"Could not query information_schema.views: {exc}",
+            "risk":   "UNKNOWN",
+        })
+
+    # ── 2. agent_context.json ─────────────────────────────────────────────────
+    agent_ctx_path = BUILD / "agent_context.json"
+    if agent_ctx_path.exists():
+        try:
+            ctx_text = agent_ctx_path.read_text(encoding="utf-8")
+            if name in ctx_text:
+                count = ctx_text.count(name)
+                artifacts.append({
+                    "type":   "agent_context",
+                    "name":   "build/agent_context.json",
+                    "detail": f"Found {count} reference(s) to '{name}' in the AI agent context file",
+                    "risk":   "MEDIUM",
+                    "path":   str(agent_ctx_path),
+                })
+        except Exception:
+            pass
+    else:
+        artifacts.append({
+            "type":   "scan_info",
+            "name":   "agent_context.json",
+            "detail": "File not yet built — run catalog.py to generate it",
+            "risk":   "NONE",
+        })
+
+    # ── 3. Shared measures ────────────────────────────────────────────────────
+    my_measures: set[str] = set()
+    for attr in ("measure", "numerator", "denominator"):
+        val = getattr(m, attr, None)
+        if val:
+            my_measures.add(val)
+
+    for other_name, other_m in sl.metrics.items():
+        if other_name == name:
+            continue
+        other_measures: set[str] = set()
+        for attr in ("measure", "numerator", "denominator"):
+            val = getattr(other_m, attr, None)
+            if val:
+                other_measures.add(val)
+        shared = my_measures & other_measures
+        if shared:
+            artifacts.append({
+                "type":            "shared_measure",
+                "name":            other_name,
+                "detail":          (
+                    f"Metric '{other_name}' ({other_m.label}) shares "
+                    f"measure(s): {', '.join(sorted(shared))}. "
+                    f"Deprecating '{name}' could confuse consumers expecting this measure."
+                ),
+                "risk":            "LOW",
+                "shared_measures": sorted(shared),
+                "other_status":    other_m.status,
+            })
+
+    # ── 4. File references (doc + yaml) ───────────────────────────────────────
+    scan_patterns = ["doc/*.md", "doc/**/*.md", "semantic/*.yaml", "README.md"]
+    scanned_paths: set[str] = set()
+    for pattern in scan_patterns:
+        for fpath in _glob.glob(str(root / pattern), recursive=True):
+            if fpath in scanned_paths:
+                continue
+            scanned_paths.add(fpath)
+            try:
+                content = open(fpath, encoding="utf-8", errors="ignore").read()
+                count = content.count(name)
+                if count:
+                    rel = str(Path(fpath).relative_to(root)).replace("\\", "/")
+                    artifacts.append({
+                        "type":   "file_reference",
+                        "name":   rel,
+                        "detail": f"Found {count} mention(s) of '{name}'",
+                        "risk":   "LOW",
+                        "path":   fpath,
+                        "count":  count,
+                    })
+            except Exception:
+                pass
+
+    # ── 5. Git log mentions ───────────────────────────────────────────────────
+    try:
+        store = get_store()
+        log_lines = store._git(
+            "log", "--oneline", f"--grep={name}", "--max-count=10"
+        ).strip().splitlines()
+        for line in log_lines:
+            if line.strip():
+                artifacts.append({
+                    "type":   "git_commit",
+                    "name":   line[:8],
+                    "detail": line[9:],
+                    "risk":   "NONE",
+                })
+    except Exception:
+        pass
+
+    # ── Compute risk level ────────────────────────────────────────────────────
+    real = [a for a in artifacts if a.get("risk") not in ("NONE", "UNKNOWN", None)]
+    high_count   = sum(1 for a in real if a.get("risk") == "HIGH")
+    medium_count = sum(1 for a in real if a.get("risk") == "MEDIUM")
+    low_count    = sum(1 for a in real if a.get("risk") == "LOW")
+
+    if high_count:
+        risk_level = "HIGH"
+    elif medium_count:
+        risk_level = "MEDIUM"
+    elif low_count:
+        risk_level = "LOW"
+    else:
+        risk_level = "NONE"
+
+    parts = []
+    if high_count:   parts.append(f"{high_count} critical")
+    if medium_count: parts.append(f"{medium_count} medium")
+    if low_count:    parts.append(f"{low_count} low-risk")
+    risk_summary = (
+        "Findings: " + ", ".join(parts) if parts
+        else "No active references found — appears safe to deprecate"
+    )
+
+    safe_to_deprecate = (risk_level in ("LOW", "NONE") and m.status != "APPROVED")
+
+    # ── Deprecation checklist ─────────────────────────────────────────────────
+    checklist = []
+    if m.status == "APPROVED":
+        checklist.append({
+            "item":     "Metric is APPROVED — get data steward sign-off before deprecating",
+            "done":     False, "priority": "HIGH",
+        })
+    if high_count:
+        checklist.append({
+            "item":     f"Update or drop {high_count} database view(s) that reference this metric",
+            "done":     False, "priority": "HIGH",
+        })
+    if any(a["type"] == "agent_context" for a in artifacts):
+        checklist.append({
+            "item":     "Re-run catalog.py to rebuild agent_context.json after deprecation",
+            "done":     False, "priority": "MEDIUM",
+        })
+    if any(a["type"] == "shared_measure" for a in artifacts):
+        checklist.append({
+            "item":     "Confirm shared measures are still used by remaining metrics",
+            "done":     False, "priority": "LOW",
+        })
+    checklist.append({
+        "item":     f"Notify metric owner '{m.owner}' and dashboard stakeholders",
+        "done":     False, "priority": "MEDIUM",
+    })
+    checklist.append({
+        "item":     "Add old metric name to `aliases` of the replacement metric",
+        "done":     False, "priority": "LOW",
+    })
+    checklist.append({
+        "item":     "Set status to DEPRECATED (not DRAFT) so it stays in git history",
+        "done":     False, "priority": "HIGH",
+    })
+
+    return {
+        "metric_name":   name,
+        "metric_label":  m.label,
+        "metric_status": m.status,
+        "metric_owner":  m.owner,
+        "risk_level":    risk_level,
+        "risk_summary":  risk_summary,
+        "safe_to_deprecate": safe_to_deprecate,
+        "artifact_counts": {
+            "total":   len(real),
+            "high":    high_count,
+            "medium":  medium_count,
+            "low":     low_count,
+        },
+        "artifacts":            artifacts,
+        "deprecation_checklist": checklist,
+    }
+
+
 @app.post("/compile", response_model=CompileResponse, tags=["Query"])
 def compile_metrics(req: CompileRequest):
     """Compile a metric query to SQL without executing it.

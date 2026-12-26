@@ -72,7 +72,7 @@ function Avatar({ name, size = 28 }) {
   )
 }
 
-export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, onLineage, user }) {
+export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, onLineage, onImpact, user }) {
   const [metric,   setMetric]   = useState(null)
   const [history,  setHistory]  = useState(null)
   const [loading,  setLoading]  = useState(true)
@@ -179,6 +179,12 @@ export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, onLi
             background: '#f5f3ff', cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#5b21b6',
           }}>
             🔗 Lineage
+          </button>
+          <button onClick={() => onImpact?.(name)} style={{
+            padding: '7px 14px', borderRadius: 8, border: '1px solid #fed7aa',
+            background: '#fff7ed', cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#c2410c',
+          }}>
+            ⚠️ Impact
           </button>
           {onEdit && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (
             <button onClick={() => onEdit(metric)} style={{
