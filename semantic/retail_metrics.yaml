@@ -222,7 +222,7 @@ metrics:
   label: Discount rate
   description: Share of gross revenue discounted away on completed orders.
   type: RATIO
-  status: DRAFT
+  status: APPROVED
   owner: finance
   concept: rtl:DiscountRate
   version: 1.0.0
