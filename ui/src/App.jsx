@@ -5,15 +5,17 @@ import MetricEditor from './components/MetricEditor.jsx'
 import MetricWizard from './components/MetricWizard.jsx'
 import GovernanceDashboard from './components/GovernanceDashboard.jsx'
 import AuditLog from './components/AuditLog.jsx'
+import QueryPlayground from './components/QueryPlayground.jsx'
 
 export default function App() {
-  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit'
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query'
   const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)   // metric object for detail/edit
 
   const goRegistry   = () => { setView('registry');   setSelected(null) }
   const goGovernance = () => { setView('governance');  setSelected(null) }
   const goAudit      = () => { setView('audit');       setSelected(null) }
+  const goQuery      = () => { setView('query');       setSelected(null) }
 
   // Called by GovernanceDashboard when user clicks "Assign owner →" on a gap
   const handleCreateForConcept = (conceptUri, conceptLabel) => {
@@ -69,6 +71,7 @@ export default function App() {
           <span style={{ opacity: 0.3, margin: '0 12px' }}>|</span>
           {navBtn('Metrics',    view === 'registry',   goRegistry)}
           {navBtn('Governance', view === 'governance', goGovernance)}
+          {navBtn('Playground', view === 'query',      goQuery)}
           {navBtn('Audit Log',  view === 'audit',      goAudit)}
         </div>
 
@@ -111,6 +114,10 @@ export default function App() {
 
         {view === 'audit' && (
           <AuditLog onViewMetric={handleViewMetric} />
+        )}
+
+        {view === 'query' && (
+          <QueryPlayground />
         )}
 
         {view === 'detail' && (
