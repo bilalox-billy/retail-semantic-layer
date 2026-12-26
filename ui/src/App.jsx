@@ -8,6 +8,7 @@ import AuditLog from './components/AuditLog.jsx'
 import QueryPlayground from './components/QueryPlayground.jsx'
 import ApprovalQueue from './components/ApprovalQueue.jsx'
 import LoginModal from './components/LoginModal.jsx'
+import LineageGraph from './components/LineageGraph.jsx'
 import { clearAuth, getStoredUser, getToken, hasRole, ROLE_COLOR, ROLE_LABEL } from './api.js'
 
 export default function App() {
@@ -51,7 +52,7 @@ export default function App() {
   }
 
   // ── View state ───────────────────────────────────────────────────────────
-  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals'
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage'
   const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)
 
@@ -82,6 +83,7 @@ export default function App() {
   }
   const handleEditDraft  = (name) => { setSelected({ name }); setView('detail') }
   const handleViewMetric = (name) => { setSelected({ name }); setView('detail') }
+  const handleLineage    = (name) => { setSelected({ name }); setView('lineage') }
 
   // ── Nav button helper ────────────────────────────────────────────────────
   const navBtn = (label, active, onClick) => (
@@ -151,9 +153,10 @@ export default function App() {
         {/* Right: context + user pill */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ opacity: 0.6, fontSize: 13 }}>
-            {view === 'detail' && selected?.name}
-            {view === 'new'    && 'New Metric'}
-            {view === 'edit'   && `Edit — ${selected?.name}`}
+            {view === 'detail'  && selected?.name}
+            {view === 'lineage' && `🔗 Lineage — ${selected?.name}`}
+            {view === 'new'     && 'New Metric'}
+            {view === 'edit'    && `Edit — ${selected?.name}`}
           </span>
 
           {view === 'registry' && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (
@@ -177,6 +180,7 @@ export default function App() {
         {view === 'registry' && (
           <MetricRegistry
             onSelect={(name) => { setSelected({ name }); setView('detail') }}
+            onLineage={handleLineage}
             user={user}
           />
         )}
@@ -207,7 +211,15 @@ export default function App() {
             onBack={goRegistry}
             onEdit={(metric) => { setSelected(metric); setView('edit') }}
             onGoApprovals={goApprovals}
+            onLineage={handleLineage}
             user={user}
+          />
+        )}
+
+        {view === 'lineage' && (
+          <LineageGraph
+            metricName={selected?.name}
+            onBack={() => setView('detail')}
           />
         )}
 

@@ -72,7 +72,7 @@ function Avatar({ name, size = 28 }) {
   )
 }
 
-export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, user }) {
+export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, onLineage, user }) {
   const [metric,   setMetric]   = useState(null)
   const [history,  setHistory]  = useState(null)
   const [loading,  setLoading]  = useState(true)
@@ -174,6 +174,12 @@ export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, user
               ⏳ Awaiting steward review
             </span>
           )}
+          <button onClick={() => onLineage?.(name)} style={{
+            padding: '7px 14px', borderRadius: 8, border: '1px solid #c4b5fd',
+            background: '#f5f3ff', cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#5b21b6',
+          }}>
+            🔗 Lineage
+          </button>
           {onEdit && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (
             <button onClick={() => onEdit(metric)} style={{
               padding: '7px 14px', borderRadius: 8, border: '1px solid #d1d5db',
