@@ -1251,6 +1251,15 @@ def approve_metric(
     try:
         sha = store.approve_metric(name, steward=req.steward, reason=req.reason)
         _reload_compiler()
+        # Auto-sync to Collibra after approval
+        try:
+            conn = _get_collibra()
+            sl2  = get_compiler()
+            if name in sl2.metrics:
+                m = sl2.metrics[name]
+                conn.sync_metric_status(name, m.label, "APPROVED", m.description, m.owner)
+        except Exception:
+            pass   # Collibra sync failure must never break the approval flow
         return CommitInfo(sha=sha, message=f"{name} approved by {req.steward}")
     except MetricStoreError as e:
         raise HTTPException(status_code=422, detail=str(e))
@@ -1410,4 +1419,125 @@ def audit_log(n: int = 50):
         })
 
     return entries
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# COLLIBRA INTEGRATION  (TICKET-018)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _get_collibra():
+    """Return a CollibraConnector using config from environment."""
+    from sl.integrations.collibra import CollibraConnector
+    from sl.config import (
+        COLLIBRA_BASE_URL, COLLIBRA_USERNAME, COLLIBRA_PASSWORD,
+        COLLIBRA_COMMUNITY, COLLIBRA_DOMAIN,
+    )
+    return CollibraConnector(
+        base_url=COLLIBRA_BASE_URL,
+        username=COLLIBRA_USERNAME,
+        password=COLLIBRA_PASSWORD,
+        community=COLLIBRA_COMMUNITY,
+        domain=COLLIBRA_DOMAIN,
+    )
+
+
+@app.get("/integrations/collibra/status", tags=["Integrations"])
+def collibra_status():
+    """
+    Return connection status for the Collibra integration.
+    Mode: 'sandbox' (no env vars), 'live' (connected), or 'offline' (unreachable).
+    """
+    conn = _get_collibra()
+    return conn.test_connection()
+
+
+@app.get("/integrations/collibra/concepts", tags=["Integrations"])
+def collibra_concepts(approved_only: bool = False):
+    """
+    Fetch business terms from Collibra (or sandbox mock data).
+    Returns raw Collibra concept records.
+    """
+    conn = _get_collibra()
+    if approved_only:
+        concepts = conn.get_approved_concepts()
+    else:
+        concepts = conn.get_all_concepts()
+    return [conn._concept_to_dict(c) for c in concepts]
+
+
+@app.get("/integrations/collibra/compare", tags=["Integrations"])
+def collibra_compare():
+    """
+    Compare Collibra business glossary against local metrics + ontology.
+
+    Returns four lists:
+      matched       — term exists in both with matching status
+      only_collibra — in Collibra but not yet in local metrics
+      only_local    — local metric has no Collibra counterpart
+      conflicts     — exists in both but with different governance statuses
+    """
+    conn = _get_collibra()
+    sl   = get_compiler()
+    return conn.compare_with_local(
+        local_metrics=sl.metrics,
+        local_concepts=list(sl.metrics.keys()),
+    )
+
+
+@app.post("/integrations/collibra/sync", tags=["Integrations"])
+def collibra_sync(
+    _user: dict = Depends(require_role("data_steward", "admin")),
+):
+    """
+    Push all APPROVED and DEPRECATED metrics to Collibra.
+    In sandbox mode this is a dry-run — no real API calls are made.
+    Requires: data_steward or admin.
+    """
+    conn = _get_collibra()
+    sl   = get_compiler()
+    results = conn.sync_all_metrics(sl.metrics)
+    return {
+        "mode":    conn.mode,
+        "total":   len(results),
+        "synced":  sum(1 for r in results if r.action in ("created", "updated", "simulated")),
+        "skipped": sum(1 for r in results if r.action == "skipped"),
+        "failed":  sum(1 for r in results if r.action == "failed"),
+        "results": [
+            {
+                "metric_name": r.metric_name,
+                "action":      r.action,
+                "collibra_id": r.collibra_id,
+                "message":     r.message,
+                "timestamp":   r.timestamp,
+            }
+            for r in results
+        ],
+    }
+
+
+@app.post("/integrations/collibra/sync/{name}", tags=["Integrations"])
+def collibra_sync_one(
+    name: str,
+    _user: dict = Depends(require_role("data_steward", "admin")),
+):
+    """Push a single metric's status to Collibra immediately after approval."""
+    conn = _get_collibra()
+    sl   = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(404, f"Metric '{name}' not found")
+    m = sl.metrics[name]
+    result = conn.sync_metric_status(
+        metric_name=name,
+        label=m.label,
+        status=m.status,
+        definition=m.description,
+        owner=m.owner,
+    )
+    return {
+        "metric_name": result.metric_name,
+        "action":      result.action,
+        "collibra_id": result.collibra_id,
+        "message":     result.message,
+        "timestamp":   result.timestamp,
+    }
 
