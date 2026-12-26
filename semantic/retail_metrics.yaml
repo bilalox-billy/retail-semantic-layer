@@ -121,6 +121,14 @@ measures:
   - dimension: order_status
     values:
     - COMPLETED
+- name: gross_line_revenue
+  entity: order_items
+  aggregation: SUM
+  expression: quantity * unit_price
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
 metrics:
 - name: net_revenue
   label: Net revenue
