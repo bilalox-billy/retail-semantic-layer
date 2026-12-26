@@ -235,7 +235,7 @@ metrics:
   label: Units sold
   description: Total product units shipped on completed orders in the period.
   type: SIMPLE
-  status: DRAFT
+  status: APPROVED
   owner: operations
   concept: rtl:UnitsSold
   version: 1.0.0
