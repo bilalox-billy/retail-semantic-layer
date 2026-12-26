@@ -2,20 +2,29 @@ import { useState } from 'react'
 import MetricRegistry from './components/MetricRegistry.jsx'
 import MetricDetail from './components/MetricDetail.jsx'
 import MetricEditor from './components/MetricEditor.jsx'
+import MetricWizard from './components/MetricWizard.jsx'
 import GovernanceDashboard from './components/GovernanceDashboard.jsx'
+import AuditLog from './components/AuditLog.jsx'
 
 export default function App() {
-  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance'
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit'
   const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)   // metric object for detail/edit
 
   const goRegistry   = () => { setView('registry');   setSelected(null) }
   const goGovernance = () => { setView('governance');  setSelected(null) }
+  const goAudit      = () => { setView('audit');       setSelected(null) }
 
   // Called by GovernanceDashboard when user clicks "Assign owner →" on a gap
   const handleCreateForConcept = (conceptUri, conceptLabel) => {
     setSelected({ _prefill_concept: conceptUri, _prefill_concept_label: conceptLabel })
     setView('new')
+  }
+
+  // Called by GovernanceDashboard when user clicks "Edit metric →" on a DRAFT gap
+  const handleEditDraft = (name) => {
+    setSelected({ name })
+    setView('detail')   // go to detail first; user can click Edit from there
   }
 
   // Called by GovernanceDashboard when user clicks "View metric →"
@@ -60,6 +69,7 @@ export default function App() {
           <span style={{ opacity: 0.3, margin: '0 12px' }}>|</span>
           {navBtn('Metrics',    view === 'registry',   goRegistry)}
           {navBtn('Governance', view === 'governance', goGovernance)}
+          {navBtn('Audit Log',  view === 'audit',      goAudit)}
         </div>
 
         {/* Right: breadcrumb + action */}
@@ -94,8 +104,13 @@ export default function App() {
         {view === 'governance' && (
           <GovernanceDashboard
             onCreateForConcept={handleCreateForConcept}
+            onEditDraft={handleEditDraft}
             onViewMetric={handleViewMetric}
           />
+        )}
+
+        {view === 'audit' && (
+          <AuditLog onViewMetric={handleViewMetric} />
         )}
 
         {view === 'detail' && (
@@ -107,9 +122,7 @@ export default function App() {
         )}
 
         {view === 'new' && (
-          <MetricEditor
-            existing={null}
-            prefillConcept={selected?._prefill_concept}
+          <MetricWizard
             onSaved={goRegistry}
             onCancel={goRegistry}
           />

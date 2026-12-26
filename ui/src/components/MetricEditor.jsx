@@ -33,14 +33,28 @@ const selectStyle = (err) => ({ ...inputStyle(err), cursor: 'pointer' })
 export default function MetricEditor({ existing, prefillConcept, onSaved, onCancel }) {
   const isEdit = !!existing
 
-  // Load concepts for the concept dropdown
-  const [concepts, setConcepts] = useState([])
-  const [measures, setMeasures] = useState([])   // available measures from the compiler (via /metrics list)
+  // Load concepts + existing measures for dropdowns
+  const [concepts, setConcepts]   = useState([])
+  const [measures, setMeasures]   = useState([])
+  const [newMeasureMode, setNewMeasureMode] = useState(false)   // toggle: pick existing vs define new
+  const [newMeasure, setNewMeasure] = useState({
+    name: '', entity: '', aggregation: 'SUM', expression: '',
+    filter_dimension: '', filter_values: '',
+  })
+  const [newConceptMode, setNewConceptMode] = useState(false)
+  const [newConcept, setNewConcept] = useState({
+    local_name: '', pref_label: '', definition: '', alt_labels: '',
+  })
 
   useEffect(() => {
     fetch('/api/ontology/concepts')
       .then(r => r.json()).then(setConcepts).catch(() => {})
+    fetch('/api/measures')
+      .then(r => r.json()).then(setMeasures).catch(() => {})
   }, [])
+
+  const setNM = (key, val) => setNewMeasure(m => ({ ...m, [key]: val }))
+  const setNC = (key, val) => setNewConcept(c => ({ ...c, [key]: val }))
 
   // ── Form state ────────────────────────────────────────────────────────────
   const [form, setForm] = useState({
@@ -81,9 +95,25 @@ export default function MetricEditor({ existing, prefillConcept, onSaved, onCanc
     if (!form.label.trim()) e.label = 'Required'
     if (!form.description.trim()) e.description = 'Required'
     if (!form.owner.trim()) e.owner = 'Required'
-    if (!form.concept) e.concept = 'Required'
+    if (newConceptMode) {
+      if (!newConcept.local_name.trim())  e.nc_local_name = 'Required — CamelCase e.g. AvgShippingFee'
+      else if (!/^[A-Z][A-Za-z0-9]+$/.test(newConcept.local_name)) e.nc_local_name = 'Must be CamelCase'
+      if (!newConcept.pref_label.trim()) e.nc_pref_label = 'Required'
+      if (!newConcept.definition.trim()) e.nc_definition = 'Required'
+    } else if (!form.concept) {
+      e.concept = 'Required'
+    }
     if (!/^\d+\.\d+\.\d+$/.test(form.version)) e.version = 'Must be MAJOR.MINOR.PATCH e.g. 1.0.0'
-    if (form.type === 'SIMPLE' && !form.measure.trim()) e.measure = 'Required for SIMPLE metrics'
+    if (form.type === 'SIMPLE') {
+      if (newMeasureMode) {
+        if (!newMeasure.name.trim())       e.nm_name       = 'Required'
+        else if (!/^[a-z][a-z0-9_]*$/.test(newMeasure.name)) e.nm_name = 'Lowercase, underscores only'
+        if (!newMeasure.entity.trim())     e.nm_entity     = 'Required'
+        if (!newMeasure.expression.trim()) e.nm_expression = 'Required'
+      } else if (!form.measure.trim()) {
+        e.measure = 'Required for SIMPLE metrics'
+      }
+    }
     if (form.type === 'RATIO' && !form.numerator.trim()) e.numerator = 'Required for RATIO metrics'
     if (form.type === 'RATIO' && !form.denominator.trim()) e.denominator = 'Required for RATIO metrics'
     if (!form.author.trim()) e.author = 'Required — used for git commit'
@@ -112,7 +142,33 @@ export default function MetricEditor({ existing, prefillConcept, onSaved, onCanc
       author:      form.author,
       reason:      form.reason,
     }
-    if (form.type === 'SIMPLE') body.measure = form.measure
+    // Concept: existing or new
+    if (newConceptMode) {
+      body.new_concept = {
+        local_name: newConcept.local_name,
+        pref_label: newConcept.pref_label,
+        definition: newConcept.definition,
+        alt_labels: newConcept.alt_labels.split(',').map(s => s.trim()).filter(Boolean),
+      }
+      delete body.concept   // concept URI is derived from new_concept.local_name on the server
+    }
+
+    if (form.type === 'SIMPLE') {
+      if (newMeasureMode) {
+        body.new_measure = {
+          name:        newMeasure.name,
+          entity:      newMeasure.entity,
+          aggregation: newMeasure.aggregation,
+          expression:  newMeasure.expression,
+          ...(newMeasure.filter_dimension && newMeasure.filter_values
+            ? { filter_dimension: newMeasure.filter_dimension,
+                filter_values: newMeasure.filter_values.split(',').map(s => s.trim()).filter(Boolean) }
+            : {}),
+        }
+      } else {
+        body.measure = form.measure
+      }
+    }
     if (form.type === 'RATIO') {
       body.numerator   = form.numerator
       body.denominator = form.denominator
@@ -220,18 +276,85 @@ export default function MetricEditor({ existing, prefillConcept, onSaved, onCanc
                 placeholder="Revenue from completed orders after line discounts, excluding shipping." />
             </Field>
 
-            <Field label="Ontology Concept" required error={errors.concept}
-              hint="Links this metric to a business concept in the ontology.">
-              <select value={form.concept} onChange={e => set('concept', e.target.value)}
-                style={selectStyle(errors.concept)} disabled={isEdit}>
-                <option value="">— select concept —</option>
-                {concepts.map(c => (
-                  <option key={c.uri} value={c.uri.includes('#') ? 'rtl:' + c.uri.split('#').pop() : c.uri}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <div style={{ marginBottom: 18 }}>
+              <label style={{
+                display: 'block', fontSize: 12, fontWeight: 600, color: '#374151',
+                textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5,
+              }}>
+                Ontology Concept <span style={{ color: '#dc2626' }}>*</span>
+              </label>
+
+              {/* Toggle — only on create */}
+              {!isEdit && (
+                <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                  {['Pick existing', 'Define new'].map((lbl, i) => {
+                    const active = i === 0 ? !newConceptMode : newConceptMode
+                    return (
+                      <button key={lbl} type="button"
+                        onClick={() => setNewConceptMode(i === 1)}
+                        style={{
+                          padding: '5px 14px', borderRadius: 6, fontSize: 12, fontWeight: 600,
+                          cursor: 'pointer', border: '1px solid #d1d5db',
+                          background: active ? '#1a1a2e' : '#fff',
+                          color: active ? '#fff' : '#374151',
+                        }}>
+                        {lbl}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Pick existing */}
+              {(!newConceptMode || isEdit) && (
+                <>
+                  <select value={form.concept} onChange={e => set('concept', e.target.value)}
+                    style={selectStyle(errors.concept)} disabled={isEdit}>
+                    <option value="">— select concept —</option>
+                    {concepts.map(c => (
+                      <option key={c.uri} value={c.uri.includes('#') ? 'rtl:' + c.uri.split('#').pop() : c.uri}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.concept && <p style={{ fontSize: 11, color: '#dc2626', marginTop: 3 }}>{errors.concept}</p>}
+                </>
+              )}
+
+              {/* Define new concept */}
+              {newConceptMode && !isEdit && (
+                <div style={{ background: '#f5f3ff', border: '1px solid #c4b5fd',
+                              borderRadius: 8, padding: 14 }}>
+                  <p style={{ fontSize: 11, color: '#5b21b6', marginBottom: 10, fontWeight: 600 }}>
+                    NEW CONCEPT — will be appended to retail.ttl
+                  </p>
+                  <Field label="Local name (CamelCase)" required error={errors.nc_local_name}
+                    hint="e.g. AvgShippingFee — becomes rtl:AvgShippingFee">
+                    <input value={newConcept.local_name}
+                      onChange={e => setNC('local_name', e.target.value)}
+                      style={inputStyle(errors.nc_local_name)} placeholder="AvgShippingFee" />
+                  </Field>
+                  <Field label="Preferred label" required error={errors.nc_pref_label}
+                    hint="Human-readable name shown in the Governance Dashboard">
+                    <input value={newConcept.pref_label}
+                      onChange={e => setNC('pref_label', e.target.value)}
+                      style={inputStyle(errors.nc_pref_label)} placeholder="Average shipping fee" />
+                  </Field>
+                  <Field label="Definition" required error={errors.nc_definition}
+                    hint="One sentence: what does this KPI mean to the business?">
+                    <textarea value={newConcept.definition} rows={2}
+                      onChange={e => setNC('definition', e.target.value)}
+                      style={{ ...inputStyle(errors.nc_definition), resize: 'vertical', fontFamily: 'inherit' }}
+                      placeholder="Mean shipping fee charged per completed order." />
+                  </Field>
+                  <Field label="Alt labels / synonyms" hint="Comma-separated e.g. shipping cost, delivery fee">
+                    <input value={newConcept.alt_labels}
+                      onChange={e => setNC('alt_labels', e.target.value)}
+                      style={inputStyle()} placeholder="shipping cost, delivery fee" />
+                  </Field>
+                </div>
+              )}
+            </div>
 
             <Field label="Synonyms" hint="Comma-separated business words: revenue, sales, turnover">
               <input value={form.synonyms} onChange={e => set('synonyms', e.target.value)}
@@ -269,20 +392,120 @@ export default function MetricEditor({ existing, prefillConcept, onSaved, onCanc
               </Field>
 
               {form.type === 'SIMPLE' && (
-                <Field label="Measure" required error={errors.measure} hint="Name of a declared measure in retail_metrics.yaml">
-                  <input value={form.measure} onChange={e => set('measure', e.target.value)}
-                    style={inputStyle(errors.measure)} placeholder="net_line_revenue" />
-                </Field>
+                <div>
+                  {/* Toggle */}
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                    {['Pick existing', 'Define new'].map((lbl, i) => {
+                      const active = i === 0 ? !newMeasureMode : newMeasureMode
+                      return (
+                        <button key={lbl} type="button"
+                          onClick={() => setNewMeasureMode(i === 1)}
+                          style={{
+                            padding: '5px 14px', borderRadius: 6, fontSize: 12, fontWeight: 600,
+                            cursor: 'pointer', border: '1px solid #d1d5db',
+                            background: active ? '#1a1a2e' : '#fff',
+                            color: active ? '#fff' : '#374151',
+                          }}>
+                          {lbl}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {!newMeasureMode && (
+                    <Field label="Measure" required error={errors.measure}
+                      hint="Pick an existing measure, or switch to Define new above">
+                      <select value={form.measure} onChange={e => set('measure', e.target.value)}
+                        style={selectStyle(errors.measure)}>
+                        <option value="">— select measure —</option>
+                        {measures.map(m => (
+                          <option key={m.name} value={m.name}>
+                            {m.name}  ({m.aggregation} of {m.expression} on {m.entity})
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+
+                  {newMeasureMode && (
+                    <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd',
+                                  borderRadius: 8, padding: 14, marginBottom: 4 }}>
+                      <p style={{ fontSize: 11, color: '#0369a1', marginBottom: 10, fontWeight: 600 }}>
+                        NEW MEASURE — will be saved to retail_metrics.yaml alongside the metric
+                      </p>
+                      <Field label="Measure name" required error={errors.nm_name}
+                        hint="Lowercase, underscores only">
+                        <input value={newMeasure.name}
+                          onChange={e => setNM('name', e.target.value)}
+                          style={inputStyle(errors.nm_name)} placeholder="avg_basket_size" />
+                      </Field>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <Field label="Entity" required error={errors.nm_entity}
+                          hint="Table name e.g. orders">
+                          <input value={newMeasure.entity}
+                            onChange={e => setNM('entity', e.target.value)}
+                            style={inputStyle(errors.nm_entity)} placeholder="orders" />
+                        </Field>
+                        <Field label="Aggregation" required>
+                          <select value={newMeasure.aggregation}
+                            onChange={e => setNM('aggregation', e.target.value)}
+                            style={selectStyle()}>
+                            {['SUM','COUNT','COUNT_DISTINCT','AVG','MIN','MAX'].map(a =>
+                              <option key={a} value={a}>{a}</option>
+                            )}
+                          </select>
+                        </Field>
+                      </div>
+                      <Field label="Expression" required error={errors.nm_expression}
+                        hint="Column or SQL expression e.g. quantity * unit_price">
+                        <input value={newMeasure.expression}
+                          onChange={e => setNM('expression', e.target.value)}
+                          style={inputStyle(errors.nm_expression)}
+                          placeholder="shipping_fee" />
+                      </Field>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <Field label="Filter dimension" hint="Optional e.g. order_status">
+                          <input value={newMeasure.filter_dimension}
+                            onChange={e => setNM('filter_dimension', e.target.value)}
+                            style={inputStyle()} placeholder="order_status" />
+                        </Field>
+                        <Field label="Filter values" hint="Comma-separated e.g. COMPLETED">
+                          <input value={newMeasure.filter_values}
+                            onChange={e => setNM('filter_values', e.target.value)}
+                            style={inputStyle()} placeholder="COMPLETED" />
+                        </Field>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               {form.type === 'RATIO' && (<>
-                <Field label="Numerator" required error={errors.numerator} hint="Measure for the top of the ratio">
-                  <input value={form.numerator} onChange={e => set('numerator', e.target.value)}
-                    style={inputStyle(errors.numerator)} placeholder="net_line_revenue" />
+                <Field label="Numerator" required error={errors.numerator}
+                  hint="Measure for the top of the ratio">
+                  <select value={form.numerator}
+                    onChange={e => set('numerator', e.target.value)}
+                    style={selectStyle(errors.numerator)}>
+                    <option value="">— select measure —</option>
+                    {measures.map(m => (
+                      <option key={m.name} value={m.name}>
+                        {m.name}  ({m.aggregation} of {m.expression})
+                      </option>
+                    ))}
+                  </select>
                 </Field>
-                <Field label="Denominator" required error={errors.denominator} hint="Measure for the bottom of the ratio">
-                  <input value={form.denominator} onChange={e => set('denominator', e.target.value)}
-                    style={inputStyle(errors.denominator)} placeholder="completed_orders" />
+                <Field label="Denominator" required error={errors.denominator}
+                  hint="Measure for the bottom of the ratio">
+                  <select value={form.denominator}
+                    onChange={e => set('denominator', e.target.value)}
+                    style={selectStyle(errors.denominator)}>
+                    <option value="">— select measure —</option>
+                    {measures.map(m => (
+                      <option key={m.name} value={m.name}>
+                        {m.name}  ({m.aggregation} of {m.expression})
+                      </option>
+                    ))}
+                  </select>
                 </Field>
               </>)}
             </div>

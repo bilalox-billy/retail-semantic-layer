@@ -66,10 +66,14 @@ class MetricStore:
             )
         return result.stdout.strip()
 
-    def _commit(self, message: str, author: str) -> str:
-        """Stage the definitions file and commit it. Returns the commit SHA."""
-        # Stage only the metric definitions file — nothing else
-        self._git("add", str(self.definitions.relative_to(self.repo_root)))
+    def _commit(self, message: str, author: str, path: Optional[Path] = None) -> str:
+        """Stage a file and commit it. Defaults to the definitions YAML.
+
+        Pass ``path`` when committing a file other than retail_metrics.yaml
+        (e.g. ontology/retail.ttl).
+        """
+        target = path if path is not None else self.definitions
+        self._git("add", str(target.relative_to(self.repo_root)))
 
         # Check there is actually something staged
         status = self._git("diff", "--cached", "--name-only")
@@ -222,6 +226,81 @@ class MetricStore:
 
         message = f"metric: add {name}\n\n{reason}"
         return self._commit(message, author)
+
+    def create_measure(self, measure_data: dict, *, author: str, reason: str) -> str:
+        """Append a new measure to the definitions file and commit.
+
+        Args:
+            measure_data: dict with name, entity, aggregation, expression
+            author:       email/name for the git commit
+            reason:       commit message body
+
+        Returns:
+            The git commit SHA
+        """
+        required = {"name", "entity", "aggregation", "expression"}
+        missing = required - set(measure_data)
+        if missing:
+            raise MetricStoreError(f"Missing required measure fields: {missing}")
+
+        name = measure_data["name"]
+        raw = self._load()
+
+        existing = [m["name"] for m in raw.get("measures", [])]
+        if name in existing:
+            raise MetricStoreError(f"Measure '{name}' already exists.")
+
+        raw.setdefault("measures", []).append(measure_data)
+        self._save(raw)
+
+        message = f"measure: add {name}\n\n{reason}"
+        return self._commit(message, author)
+
+    def create_concept(
+        self,
+        local_name: str,         # e.g. "AvgShippingFee"
+        pref_label: str,         # e.g. "Average shipping fee"
+        definition: str,
+        alt_labels: list[str],
+        ontology_path: Path,
+        *,
+        author: str,
+        reason: str,
+    ) -> str:
+        """Append a new SKOS concept to retail.ttl and commit.
+
+        Returns the git commit SHA.
+        """
+        # Check for duplicate
+        ttl_text = ontology_path.read_text(encoding="utf-8")
+        if f"rtl:{local_name}" in ttl_text:
+            raise MetricStoreError(f"Concept 'rtl:{local_name}' already exists in {ontology_path.name}.")
+
+        # Build the Turtle snippet
+        alt_label_line = ""
+        if alt_labels:
+            quoted = " , ".join(f'"{a}"' for a in alt_labels)
+            alt_label_line = f"\n    skos:altLabel {quoted} ;"
+
+        snippet = (
+            f"\nrtl:{local_name} a skos:Concept ;\n"
+            f"    skos:inScheme rtl:KpiScheme ;\n"
+            f"    skos:prefLabel \"{pref_label}\" ;"
+            f"{alt_label_line}\n"
+            f"    skos:definition \"{definition}\" .\n"
+        )
+
+        # Insert before the isAbout annotation property declaration
+        marker = "rtl:isAbout a owl:AnnotationProperty"
+        if marker in ttl_text:
+            ttl_text = ttl_text.replace(marker, snippet + marker)
+        else:
+            ttl_text += snippet
+
+        ontology_path.write_text(ttl_text, encoding="utf-8")
+
+        message = f"ontology: add concept rtl:{local_name}\n\n{reason}"
+        return self._commit(message, author, path=ontology_path)
 
     # ── Read operations ───────────────────────────────────────────────────────
 

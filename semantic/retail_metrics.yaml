@@ -104,7 +104,39 @@ measures:
   - dimension: order_status
     values:
     - COMPLETED
+- name: shipping_fee
+  entity: orders
+  aggregation: AVG
+  expression: shipping_fee
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
     - RETURNED
+- name: total_discount
+  entity: order_items
+  aggregation: SUM
+  expression: discount
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
+- name: gross_line_revenue
+  entity: order_items
+  aggregation: SUM
+  expression: quantity * unit_price
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
+- name: units_sold
+  entity: order_items
+  aggregation: SUM
+  expression: quantity
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
 metrics:
 - name: net_revenue
   label: Net revenue
@@ -156,7 +188,7 @@ metrics:
   unit: EUR
   version: 1.0.0
 - name: active_customers
-  label: Active customerss
+  label: Active customers
   description: Distinct customers with at least one completed order in the period.
   type: SIMPLE
   measure: buying_customers
@@ -176,13 +208,39 @@ metrics:
   owner: operations
   concept: rtl:ReturnRate
   version: 1.0.0
-- name: davg_shipping_fee
+- name: avg_shipping_fee
   label: Average Shipping Fee
   description: Mean shipping fee charged per completed order.
   type: SIMPLE
-  status: DRAFT
+  status: APPROVED
   owner: operations
-  concept: rtl:NetRevenue
+  concept: rtl:AvgShippingFee
   version: 1.0.0
-  measure: net_line_revenue
+  measure: shipping_fee
   unit: EUR
+- name: discount_rate
+  label: Discount rate
+  description: Share of gross revenue discounted away on completed orders.
+  type: RATIO
+  status: APPROVED
+  owner: finance
+  concept: rtl:DiscountRate
+  version: 1.0.0
+  numerator: total_discount
+  denominator: gross_line_revenue
+  synonyms:
+  - discount depth
+  - markdown rate
+- name: units_sold
+  label: Units sold
+  description: Total product units shipped on completed orders in the period.
+  type: SIMPLE
+  status: APPROVED
+  owner: operations
+  concept: rtl:UnitsSold
+  version: 1.0.0
+  measure: units_sold
+  unit: units
+  synonyms:
+  - items sold
+  - volume sold

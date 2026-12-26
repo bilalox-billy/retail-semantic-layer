@@ -179,13 +179,58 @@ class GapItem(BaseModel):
     concept_label: str
     concept_uri: str
     has_approved_metric: bool
-    metric_name: Optional[str] = None
+    metric_name: Optional[str] = None          # APPROVED metric, if any
+    draft_metric_name: Optional[str] = None    # DRAFT metric, if any (no APPROVED exists)
 
 
 class ConceptItem(BaseModel):
     uri: str
     label: str
     definition: Optional[str] = None
+
+class NewConcept(BaseModel):
+    """Inline SKOS concept — appended to retail.ttl alongside the metric."""
+    local_name: str            # CamelCase, e.g. "AvgShippingFee"
+    pref_label: str            # human label, e.g. "Average shipping fee"
+    definition: str            # one-sentence business definition
+    alt_labels: list[str] = [] # synonyms e.g. ["shipping cost", "delivery fee"]
+
+
+class NewMeasure(BaseModel):
+    """Inline measure definition — creates a new measure alongside the metric."""
+    name: str
+    entity: str
+    aggregation: str        # SUM | COUNT | COUNT_DISTINCT | AVG | MIN | MAX
+    expression: str
+    filter_dimension: Optional[str] = None   # e.g. "order_status"
+    filter_values: Optional[list[str]] = None  # e.g. ["COMPLETED"]
+
+
+class MeasureSummary(BaseModel):
+    name: str
+    entity: str
+    aggregation: str
+    expression: str
+
+
+class ColumnInfo(BaseModel):
+    name: str
+    range: str
+
+
+class EntityInfo(BaseModel):
+    name: str
+    linkml_class: str
+    columns: list[ColumnInfo]
+
+
+class DimensionInfo(BaseModel):
+    name: str
+    entity: str
+    expression: str
+    type: str
+    allowed_values: list[str] = []  # populated for CATEGORICAL dims from schema enums
+
 
 class CreateMetricRequest(BaseModel):
     # Required fields
@@ -195,12 +240,18 @@ class CreateMetricRequest(BaseModel):
     type: str                       # SIMPLE or RATIO
     status: str = "DRAFT"
     owner: str
-    concept: str                    # e.g. "rtl:NetRevenue"
+    concept: Optional[str] = None           # e.g. "rtl:NetRevenue" — omit when new_concept is set
     version: str = "1.0.0"
     # Type-specific
-    measure: Optional[str] = None           # SIMPLE
+    measure: Optional[str] = None           # SIMPLE — existing measure name
     numerator: Optional[str] = None         # RATIO
     denominator: Optional[str] = None       # RATIO
+    # Inline new concept — appended to retail.ttl before the metric is created
+    new_concept: Optional[NewConcept] = None
+    # Inline new measures — created alongside the metric
+    new_measure: Optional[NewMeasure] = None              # SIMPLE
+    new_numerator_measure: Optional[NewMeasure] = None    # RATIO numerator
+    new_denominator_measure: Optional[NewMeasure] = None  # RATIO denominator
     # Optional
     unit: Optional[str] = None
     synonyms: Optional[list[str]] = None
@@ -227,7 +278,97 @@ class CommitInfo(BaseModel):
     message: str
 
 
+# ── Platform commit filter ────────────────────────────────────────────────────
+
+_PLATFORM_PREFIXES = (
+    "metric: ", "measure: ", "ontology: add concept", "new measure for metric",
+)
+_PLATFORM_PATTERNS = (
+    " status -> ", " updated: ", "-> APPROVED", "-> DRAFT", "-> DEPRECATED",
+)
+
+def _is_platform_commit(subject: str) -> bool:
+    """Return True only for commits created by the semantic layer platform."""
+    return (
+        any(subject.startswith(p) for p in _PLATFORM_PREFIXES) or
+        any(p in subject for p in _PLATFORM_PATTERNS)
+    )
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
+
+@app.get("/measures", response_model=list[MeasureSummary], tags=["Metrics"])
+def list_measures():
+    """List all declared measures (aggregation building-blocks for metrics)."""
+    sl = get_compiler()
+    return [
+        MeasureSummary(
+            name=m.name,
+            entity=m.entity,
+            aggregation=m.aggregation,
+            expression=m.expression,
+        )
+        for m in sl.measures.values()
+    ]
+
+
+@app.get("/entities", response_model=list[EntityInfo], tags=["Schema"])
+def list_entities():
+    """List all entities (tables) with their columns as declared in the LinkML schema."""
+    sl = get_compiler()
+    from linkml_runtime.utils.schemaview import SchemaView
+    sv = SchemaView(str(sl.layer.data_schema or "schema/retail.yaml"))
+
+    result = []
+    for entity in sl.entities.values():
+        cls = sv.get_class(entity.linkml_class)
+        columns = []
+        if cls:
+            for slot_name, slot in sv.get_class(entity.linkml_class).attributes.items():
+                columns.append(ColumnInfo(
+                    name=slot_name,
+                    range=str(slot.range) if slot.range else "string",
+                ))
+        result.append(EntityInfo(
+            name=entity.name,
+            linkml_class=entity.linkml_class,
+            columns=columns,
+        ))
+    return result
+
+
+@app.get("/dimensions", response_model=list[DimensionInfo], tags=["Schema"])
+def list_dimensions():
+    """List all dimensions with their entity, expression, type, and allowed values."""
+    sl = get_compiler()
+    from linkml_runtime.utils.schemaview import SchemaView
+    sv = SchemaView(str(sl.layer.data_schema or "schema/retail.yaml"))
+
+    result = []
+    for dim in sl.dimensions.values():
+        allowed: list[str] = []
+        if dim.type == "CATEGORICAL":
+            # Find the slot's range in the entity class, then read the enum values
+            entity_cls = None
+            for ent in sl.entities.values():
+                if ent.name == dim.entity:
+                    entity_cls = ent.linkml_class
+                    break
+            if entity_cls:
+                slot = (sv.get_class(entity_cls).attributes or {}).get(dim.expression)
+                if slot and slot.range:
+                    enum = sv.get_enum(slot.range)
+                    if enum:
+                        allowed = list(enum.permissible_values.keys())
+        result.append(DimensionInfo(
+            name=dim.name,
+            entity=dim.entity,
+            expression=dim.expression,
+            type=dim.type,
+            allowed_values=allowed,
+        ))
+    return result
+
 
 @app.get("/metrics", response_model=list[MetricSummary], tags=["Metrics"])
 def list_metrics():
@@ -355,20 +496,34 @@ def governance_gaps():
            sl:name ?metricName .
     }"""
 
+    # Concepts that have a DRAFT metric (but no APPROVED one)
+    q_draft = PREFIXES + """
+    SELECT ?concept ?metricName WHERE {
+        ?m sl:implementsConcept ?concept ;
+           sl:status "DRAFT" ;
+           sl:name ?metricName .
+    }"""
+
     covered = {
         str(r.concept): str(r.metricName)
         for r in g.query(q_covered)
+    }
+    drafted = {
+        str(r.concept): str(r.metricName)
+        for r in g.query(q_draft)
     }
 
     gaps = []
     for r in g.query(q_all):
         uri = str(r.concept)
         metric_name = covered.get(uri)
+        draft_name = drafted.get(uri) if not metric_name else None
         gaps.append(GapItem(
             concept_label=str(r.label),
             concept_uri=uri,
             has_approved_metric=metric_name is not None,
             metric_name=metric_name,
+            draft_metric_name=draft_name,
         ))
 
     return sorted(gaps, key=lambda x: (not x.has_approved_metric, x.concept_label))
@@ -420,15 +575,53 @@ def create_metric(req: CreateMetricRequest):
         "concept": req.concept,
         "version": req.version,
     }
-    if req.measure:     metric_data["measure"]     = req.measure
-    if req.numerator:   metric_data["numerator"]   = req.numerator
-    if req.denominator: metric_data["denominator"] = req.denominator
+    # Resolve concept URI: use inline new_concept if provided
+    concept_uri = req.concept
+    if req.new_concept:
+        concept_uri = f"rtl:{req.new_concept.local_name}"
+
+    if not concept_uri:
+        raise HTTPException(status_code=422, detail="Either 'concept' or 'new_concept' is required.")
+
+    metric_data["concept"] = concept_uri
+
+    # Resolve measure references (existing name or inline new)
+    measure_name  = req.new_measure.name             if req.new_measure             else req.measure
+    num_name      = req.new_numerator_measure.name   if req.new_numerator_measure   else req.numerator
+    den_name      = req.new_denominator_measure.name if req.new_denominator_measure else req.denominator
+
+    if measure_name: metric_data["measure"]     = measure_name
+    if num_name:     metric_data["numerator"]   = num_name
+    if den_name:     metric_data["denominator"] = den_name
     if req.unit:        metric_data["unit"]        = req.unit
     if req.synonyms:    metric_data["synonyms"]    = req.synonyms
     if req.aliases:     metric_data["aliases"]     = req.aliases
 
     store = get_store()
     try:
+        # 1. Create the concept in retail.ttl if supplied inline
+        if req.new_concept:
+            nc = req.new_concept
+            store.create_concept(
+                local_name=nc.local_name,
+                pref_label=nc.pref_label,
+                definition=nc.definition,
+                alt_labels=nc.alt_labels,
+                ontology_path=ONTOLOGY,
+                author=req.author,
+                reason=f"new concept for metric {req.name}",
+            )
+
+        # Create any inline measures (SIMPLE, RATIO numerator, RATIO denominator)
+        for nm_obj in filter(None, [req.new_measure, req.new_numerator_measure, req.new_denominator_measure]):
+            nm_dict: dict = {
+                "name": nm_obj.name, "entity": nm_obj.entity,
+                "aggregation": nm_obj.aggregation, "expression": nm_obj.expression,
+            }
+            if nm_obj.filter_dimension and nm_obj.filter_values:
+                nm_dict["filters"] = [{"dimension": nm_obj.filter_dimension, "values": nm_obj.filter_values}]
+            store.create_measure(nm_dict, author=req.author, reason=f"new measure for metric {req.name}")
+
         sha = store.create_metric(metric_data, author=req.author, reason=req.reason)
         _reload_compiler()
         return CommitInfo(sha=sha, message=f"created metric: {req.name}")
@@ -486,7 +679,7 @@ def update_metric(name: str, req: MetricUpdateRequest):
 
 
 @app.get("/metrics/{name}/history", response_model=list[dict], tags=["Metrics"])
-def metric_history(name: str, n: int = 10):
+def metric_history(name: str, n: int = 20):
     """Return the last n git commits that touched the metric definitions file."""
     sl = get_compiler()
     if name not in sl.metrics:
@@ -494,7 +687,79 @@ def metric_history(name: str, n: int = 10):
 
     store = get_store()
     try:
-        return store.git_log(n=n)
+        all_commits = store.git_log(n=100)   # fetch more, then filter
+        platform = [c for c in all_commits if _is_platform_commit(c.get("message", ""))]
+        return platform[:n]
     except MetricStoreError as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/audit-log", response_model=list[dict], tags=["Governance"])
+def audit_log(n: int = 50):
+    """Return the last n commits across all tracked files (metrics + ontology).
+    Each entry includes: sha, author, date, message, action, target, files.
+    """
+    import subprocess
+    store = get_store()
+
+    # Collect commits across both watched files
+    log_format = "%H|%ae|%an|%ai|%s|%b"
+    try:
+        raw = subprocess.run(
+            ["git", "log", f"-{n}", f"--format={log_format}", "--",
+             str(store.definitions.relative_to(store.repo_root)),
+             "ontology/retail.ttl"],
+            cwd=store.repo_root, capture_output=True, text=True,
+        ).stdout
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    entries = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("|", 5)
+        if len(parts) < 5:
+            continue
+        sha, email, name_part, date, subject = parts[0], parts[1], parts[2], parts[3], parts[4]
+        body = parts[5].strip() if len(parts) > 5 else ""
+
+        # Derive action + target from commit subject
+        action = "edited"
+        target = ""
+        if subject.startswith("metric: add "):
+            action = "created"; target = subject[len("metric: add "):]
+        elif subject.startswith("metric: approve ") or "-> APPROVED" in subject:
+            action = "approved"; target = subject.split()[-1]
+        elif "-> DEPRECATED" in subject:
+            action = "deprecated"; target = subject.split()[0]
+        elif "-> DRAFT" in subject:
+            action = "set draft"; target = subject.split()[0]
+        elif "status ->" in subject:
+            action = "status changed"; target = subject.split()[0]
+        elif "updated:" in subject:
+            action = "edited"; target = subject.split()[0]
+        elif subject.startswith("measure: add "):
+            action = "measure added"; target = subject[len("measure: add "):]
+        elif subject.startswith("ontology: add concept"):
+            action = "concept added"; target = subject.split()[-1]
+        else:
+            target = subject
+
+        # Only include commits created by the platform
+        if not _is_platform_commit(subject):
+            continue
+
+        entries.append({
+            "sha":     sha[:8],
+            "email":   email,
+            "author":  name_part or email,
+            "date":    date,
+            "subject": subject,
+            "body":    body,
+            "action":  action,
+            "target":  target,
+        })
+
+    return entries
 

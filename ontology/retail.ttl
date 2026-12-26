@@ -117,6 +117,25 @@ rtl:ReturnRate a skos:Concept ;
     skos:definition "Share of orders that were returned." ;
     rtl:isAbout rtl:ReturnedOrder .
 
+rtl:AvgShippingFee a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Average shipping fee" ;
+    skos:altLabel "shipping cost" , "delivery fee" ;
+    skos:definition "Mean shipping fee charged per completed order." ;
+    rtl:isAbout rtl:CompletedOrder .
+
+
+rtl:DiscountRate a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Discount Rate" ;
+    skos:altLabel "discount depth" , "markdown rate" ;
+    skos:definition "Proportion of gross revenue given away as line discounts on completed orders." .
+
+rtl:UnitsSold a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Units sold" ;
+    skos:altLabel "items sold" , "volume sold" , "quantity sold" ;
+    skos:definition "Total number of product units sold across completed orders." .
 rtl:isAbout a owl:AnnotationProperty ;
     rdfs:label "is about" ;
     rdfs:comment "Links a KPI concept to the entity type it describes." .
