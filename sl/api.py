@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from sl.compiler import SemanticLayerCompiler, SemanticLayerError
-from sl.config import BUILD, ONTOLOGY, SL_SCHEMA
+from sl.config import BUILD, ONTOLOGY, SL_SCHEMA, SL_DEFINITIONS
 from sl.store import MetricStore, MetricStoreError
 
 logger = logging.getLogger(__name__)
@@ -168,11 +168,24 @@ class MetricSummary(BaseModel):
     unit: Optional[str] = None
 
 
+class MeasureDetail(BaseModel):
+    name: str
+    entity: Optional[str] = None
+    aggregation: Optional[str] = None
+    expression: Optional[str] = None
+    filter_dimension: Optional[str] = None
+    filter_values: Optional[list[str]] = None
+
 class MetricDetail(MetricSummary):
     description: str
     synonyms: list[str]
     aliases: list[str]
     concept_definition: Optional[str] = None
+    # Formula detail — populated from the measures declared in metamodel
+    measure: Optional[MeasureDetail] = None        # SIMPLE
+    numerator: Optional[MeasureDetail] = None      # RATIO
+    denominator: Optional[MeasureDetail] = None    # RATIO
+    changelog: Optional[list[dict]] = None
 
 
 class GapItem(BaseModel):
@@ -262,9 +275,19 @@ class CreateMetricRequest(BaseModel):
 
 
 class StatusUpdateRequest(BaseModel):
-    status: str           # "DRAFT", "APPROVED", or "DEPRECATED"
+    status: str           # "DRAFT", "PENDING_REVIEW", "APPROVED", or "DEPRECATED"
     author: str           # email or name for git commit
     reason: str           # free-text reason for the change
+
+
+class SubmitReviewRequest(BaseModel):
+    author: str           # metric owner's email/name
+    reason: str           # why it's ready for review
+
+
+class ApproveRejectRequest(BaseModel):
+    steward: str          # data steward's email/name
+    reason:  str          # approval rationale or rejection reason
 
 
 class MetricUpdateRequest(BaseModel):
@@ -410,6 +433,26 @@ def get_metric(name: str):
     concept_uri = URIRef(sv.expand_curie(m.concept))
     concept_def = g.value(concept_uri, SKOS.definition)
 
+    def _mdetail(mname: Optional[str]) -> Optional[MeasureDetail]:
+        if not mname:
+            return None
+        ms = sl.measures.get(mname)
+        if not ms:
+            return MeasureDetail(name=mname)
+        return MeasureDetail(
+            name=ms.name,
+            entity=ms.entity,
+            aggregation=ms.aggregation,
+            expression=ms.expression,
+            filter_dimension=getattr(ms, "filter_dimension", None),
+            filter_values=list(getattr(ms, "filter_values", None) or []),
+        )
+
+    # Raw YAML dict for changelog + formula (compiled objects don't carry it)
+    import yaml as _yaml
+    _raw_all = _yaml.safe_load(SL_DEFINITIONS.read_text(encoding="utf-8")) or {}
+    raw = next((x for x in _raw_all.get("metrics", []) if x.get("name") == name), {})
+
     return MetricDetail(
         name=m.name,
         label=m.label,
@@ -423,6 +466,10 @@ def get_metric(name: str):
         synonyms=list(m.synonyms or []),
         aliases=list(getattr(m, "aliases", None) or []),
         concept_definition=str(concept_def) if concept_def else None,
+        measure=_mdetail(getattr(m, "measure", None)),
+        numerator=_mdetail(getattr(m, "numerator", None)),
+        denominator=_mdetail(getattr(m, "denominator", None)),
+        changelog=raw.get("changelog"),
     )
 
 
@@ -651,6 +698,66 @@ def update_metric_status(name: str, req: StatusUpdateRequest):
         return CommitInfo(sha=sha, message=f"{name} status -> {req.status}")
     except MetricStoreError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/metrics/{name}/submit", response_model=CommitInfo, tags=["Approval"])
+def submit_for_review(name: str, req: SubmitReviewRequest):
+    """Metric owner submits a DRAFT metric for data steward review (DRAFT → PENDING_REVIEW)."""
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+    store = get_store()
+    try:
+        sha = store.submit_for_review(name, author=req.author, reason=req.reason)
+        _reload_compiler()
+        return CommitInfo(sha=sha, message=f"{name} submitted for review")
+    except MetricStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/metrics/{name}/approve", response_model=CommitInfo, tags=["Approval"])
+def approve_metric(name: str, req: ApproveRejectRequest):
+    """Data steward approves a PENDING_REVIEW metric (PENDING_REVIEW → APPROVED)."""
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+    store = get_store()
+    try:
+        sha = store.approve_metric(name, steward=req.steward, reason=req.reason)
+        _reload_compiler()
+        return CommitInfo(sha=sha, message=f"{name} approved by {req.steward}")
+    except MetricStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/metrics/{name}/reject", response_model=CommitInfo, tags=["Approval"])
+def reject_metric(name: str, req: ApproveRejectRequest):
+    """Data steward rejects a PENDING_REVIEW metric back to DRAFT with a mandatory reason."""
+    sl = get_compiler()
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+    store = get_store()
+    try:
+        sha = store.reject_metric(name, steward=req.steward, reason=req.reason)
+        _reload_compiler()
+        return CommitInfo(sha=sha, message=f"{name} rejected by {req.steward}")
+    except MetricStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.get("/approval-queue", response_model=list[MetricSummary], tags=["Approval"])
+def approval_queue():
+    """Return all metrics currently in PENDING_REVIEW — the data steward's work queue."""
+    sl = get_compiler()
+    return [
+        MetricSummary(
+            name=m.name, label=m.label, status=m.status,
+            owner=m.owner, version=getattr(m, "version", "unversioned"),
+            type=m.type, concept=m.concept, unit=getattr(m, "unit", None),
+        )
+        for m in sl.metrics.values()
+        if m.status == "PENDING_REVIEW"
+    ]
 
 
 @app.patch("/metrics/{name}", response_model=CommitInfo, tags=["Metrics"])
