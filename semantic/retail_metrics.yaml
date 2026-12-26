@@ -210,3 +210,16 @@ metrics:
   version: 1.0.0
   measure: shipping_fee
   unit: EUR
+- name: discount_rate
+  label: Discount rate
+  description: Share of gross revenue discounted away on completed orders.
+  type: RATIO
+  status: DRAFT
+  owner: finance
+  concept: rtl:DiscountRate
+  version: 1.0.0
+  numerator: total_discount
+  denominator: gross_line_revenue
+  synonyms:
+  - discount depth
+  - markdown rate
