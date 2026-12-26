@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 
 const STATUS_STYLE = {
   APPROVED:   { background: '#d1fae5', color: '#065f46', border: '1px solid #6ee7b7' },
@@ -33,16 +33,56 @@ function Field({ label, children }) {
   )
 }
 
+const ACTION_COLORS = {
+  'created':       '#16a34a',
+  'approved':      '#1d4ed8',
+  'deprecated':    '#6b7280',
+  'set draft':     '#d97706',
+  'status changed':'#7c3aed',
+  'edited':        '#0369a1',
+  'measure added': '#0891b2',
+  'concept added': '#7c3aed',
+}
+
+function relTime(dateStr) {
+  const diff = Date.now() - new Date(dateStr).getTime()
+  const mins  = Math.floor(diff / 60000)
+  const hours = Math.floor(mins / 60)
+  const days  = Math.floor(hours / 24)
+  if (mins  < 1)  return 'just now'
+  if (mins  < 60) return `${mins}m ago`
+  if (hours < 24) return `${hours}h ago`
+  if (days  < 7)  return `${days}d ago`
+  return new Date(dateStr).toLocaleDateString()
+}
+
+function Avatar({ name, size = 28 }) {
+  const initials = (name || '?').split(/[@.\s]/).filter(Boolean).slice(0, 2)
+    .map(s => s[0].toUpperCase()).join('')
+  const hue = [...(name || '')].reduce((n, c) => n + c.charCodeAt(0), 0) % 360
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: '50%', flexShrink: 0,
+      background: `hsl(${hue},55%,45%)`, color: '#fff',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      fontSize: size * 0.36, fontWeight: 700,
+    }}>{initials}</div>
+  )
+}
+
 export default function MetricDetail({ name, onBack, onEdit }) {
-  const [metric, setMetric] = useState(null)
+  const [metric, setMetric]   = useState(null)
+  const [history, setHistory] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  const [error, setError]     = useState(null)
 
   useEffect(() => {
     setLoading(true)
-    fetch(`/api/metrics/${name}`)
-      .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
-      .then(data => { setMetric(data); setLoading(false) })
+    Promise.all([
+      fetch(`/api/metrics/${name}`).then(r => r.ok ? r.json() : Promise.reject(r.statusText)),
+      fetch(`/api/metrics/${name}/history?n=20`).then(r => r.ok ? r.json() : []),
+    ])
+      .then(([data, hist]) => { setMetric(data); setHistory(hist); setLoading(false) })
       .catch(err => { setError(String(err)); setLoading(false) })
   }, [name])
 
@@ -177,6 +217,86 @@ export default function MetricDetail({ name, onBack, onEdit }) {
           )}
         </div>
       </div>
+
+      {/* ── Change history ── */}
+      {history && history.length > 0 && (
+        <div style={{
+          marginTop: 24, background: '#fff', borderRadius: 12, padding: 24,
+          boxShadow: '0 1px 4px rgba(0,0,0,0.07)',
+        }}>
+          <h2 style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 18 }}>
+            Change History
+            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: '#9ca3af' }}>
+              ({history.length} commits)
+            </span>
+          </h2>
+
+          <div style={{ position: 'relative' }}>
+            {/* Vertical line */}
+            <div style={{
+              position: 'absolute', left: 13, top: 0, bottom: 0,
+              width: 2, background: '#e5e7eb',
+            }} />
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+              {history.map((h, i) => {
+                // Parse action from subject
+                let action = 'edited'
+                if (h.message?.includes('add ') && h.message?.startsWith('metric:')) action = 'created'
+                else if (h.message?.includes('APPROVED')) action = 'approved'
+                else if (h.message?.includes('DEPRECATED')) action = 'deprecated'
+                else if (h.message?.includes('DRAFT')) action = 'set draft'
+                else if (h.message?.includes('status ->')) action = 'status changed'
+                else if (h.message?.includes('updated:')) action = 'edited'
+
+                const color = ACTION_COLORS[action] || '#6b7280'
+
+                return (
+                  <div key={h.sha + i} style={{
+                    display: 'flex', gap: 14, paddingBottom: 16, position: 'relative',
+                  }}>
+                    {/* Dot */}
+                    <div style={{
+                      width: 28, height: 28, borderRadius: '50%', flexShrink: 0,
+                      background: '#fff', border: `2px solid ${color}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      zIndex: 1, fontSize: 11, color, fontWeight: 700,
+                    }}>
+                      {action === 'created' ? '✦' : action === 'approved' ? '✓' : action === 'edited' ? '✎' : '↺'}
+                    </div>
+
+                    {/* Content */}
+                    <div style={{ flex: 1, paddingTop: 2 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{
+                          fontSize: 11, fontWeight: 700, padding: '1px 8px', borderRadius: 20,
+                          background: `${color}18`, color, border: `1px solid ${color}40`,
+                        }}>
+                          {action}
+                        </span>
+                        <code style={{ fontSize: 11, color: '#9ca3af', background: '#f3f4f6',
+                                       padding: '1px 6px', borderRadius: 4 }}>
+                          {h.sha?.slice(0, 8)}
+                        </code>
+                      </div>
+                      <div style={{ fontSize: 13, color: '#374151', marginTop: 4 }}>
+                        {h.message}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 }}>
+                        <Avatar name={h.author} size={20} />
+                        <span style={{ fontSize: 12, color: '#6b7280' }}>
+                          <strong style={{ color: '#374151' }}>{h.author}</strong>
+                          {' · '}{relTime(h.date)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

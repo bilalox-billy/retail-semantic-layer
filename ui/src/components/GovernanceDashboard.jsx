@@ -21,7 +21,7 @@ function StatusBadge({ label, colorKey }) {
   )
 }
 
-export default function GovernanceDashboard({ onCreateForConcept, onViewMetric }) {
+export default function GovernanceDashboard({ onCreateForConcept, onEditDraft, onViewMetric }) {
   const [gaps, setGaps]     = useState(null)
   const [error, setError]   = useState(null)
 
@@ -75,6 +75,7 @@ export default function GovernanceDashboard({ onCreateForConcept, onViewMetric }
               key={g.concept_uri}
               gap={g}
               onCreateForConcept={onCreateForConcept}
+              onEditDraft={onEditDraft}
               onViewMetric={onViewMetric}
             />
           ))}
@@ -97,7 +98,7 @@ function SummaryCard({ value, label, color }) {
   )
 }
 
-function ConceptRow({ gap, onCreateForConcept, onViewMetric }) {
+function ConceptRow({ gap, onCreateForConcept, onEditDraft, onViewMetric }) {
   // Extract the local concept name from the URI (e.g. "NetRevenue")
   const localName = gap.concept_uri.split('#').pop()
 
@@ -105,8 +106,12 @@ function ConceptRow({ gap, onCreateForConcept, onViewMetric }) {
   const domain = localName.replace(/([A-Z])/g, ' $1').trim().toLowerCase()
     .includes('return') ? 'operations' : 'finance'
 
-  const statusKey = gap.has_approved_metric ? 'APPROVED' : 'GAP'
-  const statusLabel = gap.has_approved_metric ? 'APPROVED' : 'NO METRIC'
+  const statusKey   = gap.has_approved_metric ? 'APPROVED' : gap.draft_metric_name ? 'DRAFT' : 'GAP'
+  const statusLabel = gap.has_approved_metric
+    ? 'APPROVED'
+    : gap.draft_metric_name
+      ? `DRAFT · ${gap.draft_metric_name}`
+      : 'NO METRIC'
 
   return (
     <div style={{
@@ -152,7 +157,20 @@ function ConceptRow({ gap, onCreateForConcept, onViewMetric }) {
           </button>
         )}
 
-        {!gap.has_approved_metric && (
+        {!gap.has_approved_metric && gap.draft_metric_name && (
+          <button
+            onClick={() => onEditDraft(gap.draft_metric_name)}
+            style={{
+              padding: '5px 12px', borderRadius: 6, fontSize: 12, fontWeight: 600,
+              background: '#fff8e1', color: '#f57f17',
+              border: '1px solid #ffe082', cursor: 'pointer',
+            }}
+          >
+            Edit metric →
+          </button>
+        )}
+
+        {!gap.has_approved_metric && !gap.draft_metric_name && (
           <button
             onClick={() => onCreateForConcept(gap.concept_uri, gap.concept_label)}
             style={{
