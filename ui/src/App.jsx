@@ -9,6 +9,7 @@ import QueryPlayground from './components/QueryPlayground.jsx'
 import ApprovalQueue from './components/ApprovalQueue.jsx'
 import LoginModal from './components/LoginModal.jsx'
 import LineageGraph from './components/LineageGraph.jsx'
+import ImpactAnalysis from './components/ImpactAnalysis.jsx'
 import { clearAuth, getStoredUser, getToken, hasRole, ROLE_COLOR, ROLE_LABEL } from './api.js'
 
 export default function App() {
@@ -52,7 +53,7 @@ export default function App() {
   }
 
   // ── View state ───────────────────────────────────────────────────────────
-  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage'
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage' | 'impact'
   const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)
 
@@ -84,6 +85,7 @@ export default function App() {
   const handleEditDraft  = (name) => { setSelected({ name }); setView('detail') }
   const handleViewMetric = (name) => { setSelected({ name }); setView('detail') }
   const handleLineage    = (name) => { setSelected({ name }); setView('lineage') }
+  const handleImpact     = (name) => { setSelected({ name }); setView('impact')  }
 
   // ── Nav button helper ────────────────────────────────────────────────────
   const navBtn = (label, active, onClick) => (
@@ -155,6 +157,7 @@ export default function App() {
           <span style={{ opacity: 0.6, fontSize: 13 }}>
             {view === 'detail'  && selected?.name}
             {view === 'lineage' && `🔗 Lineage — ${selected?.name}`}
+            {view === 'impact'  && `⚠️ Impact — ${selected?.name}`}
             {view === 'new'     && 'New Metric'}
             {view === 'edit'    && `Edit — ${selected?.name}`}
           </span>
@@ -212,12 +215,20 @@ export default function App() {
             onEdit={(metric) => { setSelected(metric); setView('edit') }}
             onGoApprovals={goApprovals}
             onLineage={handleLineage}
+            onImpact={handleImpact}
             user={user}
           />
         )}
 
         {view === 'lineage' && (
           <LineageGraph
+            metricName={selected?.name}
+            onBack={() => setView('detail')}
+          />
+        )}
+
+        {view === 'impact' && (
+          <ImpactAnalysis
             metricName={selected?.name}
             onBack={() => setView('detail')}
           />
