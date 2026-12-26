@@ -1,9 +1,10 @@
 import { useEffect, useState, useRef } from 'react'
 
 const STATUS_STYLE = {
-  APPROVED:   { background: '#d1fae5', color: '#065f46', border: '1px solid #6ee7b7' },
-  DRAFT:      { background: '#fef9c3', color: '#854d0e', border: '1px solid #fde047' },
-  DEPRECATED: { background: '#f3f4f6', color: '#6b7280', border: '1px solid #d1d5db' },
+  APPROVED:       { background: '#d1fae5', color: '#065f46', border: '1px solid #6ee7b7' },
+  PENDING_REVIEW: { background: '#fff7ed', color: '#c2410c', border: '1px solid #fb923c' },
+  DRAFT:          { background: '#fef9c3', color: '#854d0e', border: '1px solid #fde047' },
+  DEPRECATED:     { background: '#f3f4f6', color: '#6b7280', border: '1px solid #d1d5db' },
 }
 
 function StatusBadge({ status }) {
@@ -70,11 +71,16 @@ function Avatar({ name, size = 28 }) {
   )
 }
 
-export default function MetricDetail({ name, onBack, onEdit }) {
-  const [metric, setMetric]   = useState(null)
-  const [history, setHistory] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError]     = useState(null)
+export default function MetricDetail({ name, onBack, onEdit, onGoApprovals }) {
+  const [metric,   setMetric]   = useState(null)
+  const [history,  setHistory]  = useState(null)
+  const [loading,  setLoading]  = useState(true)
+  const [error,    setError]    = useState(null)
+  const [submitOpen,    setSubmitOpen]    = useState(false)
+  const [submitData,    setSubmitData]    = useState({ author: '', reason: '' })
+  const [submitError,   setSubmitError]   = useState(null)
+  const [submitting,    setSubmitting]    = useState(false)
+  const [submitSuccess, setSubmitSuccess] = useState(false)
 
   useEffect(() => {
     setLoading(true)
@@ -85,6 +91,26 @@ export default function MetricDetail({ name, onBack, onEdit }) {
       .then(([data, hist]) => { setMetric(data); setHistory(hist); setLoading(false) })
       .catch(err => { setError(String(err)); setLoading(false) })
   }, [name])
+
+  const handleSubmitForReview = async () => {
+    if (!submitData.author.trim() || !submitData.reason.trim()) {
+      setSubmitError('Both fields are required.')
+      return
+    }
+    setSubmitting(true); setSubmitError(null)
+    try {
+      const resp = await fetch(`/api/metrics/${name}/submit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(submitData),
+      })
+      const data = await resp.json()
+      if (!resp.ok) { setSubmitError(data.detail ?? 'Submit failed'); setSubmitting(false); return }
+      setSubmitSuccess(true)
+      setSubmitOpen(false)
+      // Reload metric to reflect new status
+      fetch(`/api/metrics/${name}`).then(r => r.json()).then(setMetric)
+    } catch (e) { setSubmitError(String(e)); setSubmitting(false) }
+  }
 
   if (loading) return <p style={{ padding: 32, color: '#6b7280' }}>Loading…</p>
   if (error)   return <p style={{ padding: 32, color: '#dc2626' }}>Error: {error}</p>
@@ -129,6 +155,24 @@ export default function MetricDetail({ name, onBack, onEdit }) {
             <div>version <strong style={{ color: '#374151' }}>v{metric.version}</strong></div>
             <div style={{ marginTop: 2 }}>owned by <strong style={{ color: '#374151' }}>{metric.owner}</strong></div>
           </div>
+          {metric.status === 'DRAFT' && (
+            <button onClick={() => setSubmitOpen(o => !o)} style={{
+              padding: '7px 16px', borderRadius: 8, border: 'none',
+              background: submitOpen ? '#fff7ed' : '#f97316',
+              color: submitOpen ? '#c2410c' : '#fff',
+              cursor: 'pointer', fontSize: 13, fontWeight: 700,
+              boxShadow: submitOpen ? 'none' : '0 2px 6px rgba(249,115,22,0.4)',
+            }}>
+              📤 Submit for Review
+            </button>
+          )}
+          {metric.status === 'PENDING_REVIEW' && (
+            <span style={{ fontSize: 12, color: '#c2410c', fontWeight: 600,
+                           padding: '6px 12px', borderRadius: 8,
+                           background: '#fff7ed', border: '1px solid #fed7aa' }}>
+              ⏳ Awaiting steward review
+            </span>
+          )}
           {onEdit && (
             <button onClick={() => onEdit(metric)} style={{
               padding: '7px 14px', borderRadius: 8, border: '1px solid #d1d5db',
@@ -139,6 +183,79 @@ export default function MetricDetail({ name, onBack, onEdit }) {
           )}
         </div>
       </div>
+
+      {/* Submit success banner */}
+      {submitSuccess && (
+        <div style={{ marginBottom: 16, padding: '12px 16px', borderRadius: 10,
+                      background: '#fff7ed', border: '1px solid #fed7aa',
+                      color: '#c2410c', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <span style={{ fontSize: 18 }}>📤</span>
+          <div>
+            <strong>Submitted for review!</strong>
+            <div style={{ marginTop: 2 }}>
+              This metric is now in the data steward's approval queue.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Submit for review inline form */}
+      {submitOpen && metric.status === 'DRAFT' && (
+        <div style={{
+          marginBottom: 20, padding: 20, borderRadius: 12,
+          background: '#fff7ed', border: '2px solid #fb923c',
+        }}>
+          <h3 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 700, color: '#c2410c' }}>
+            📤 Submit for Review
+          </h3>
+          <p style={{ margin: '0 0 14px', fontSize: 13, color: '#92400e' }}>
+            This will move the metric to <strong>PENDING_REVIEW</strong> and notify the data steward queue.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 700,
+                              textTransform: 'uppercase', color: '#92400e', marginBottom: 4 }}>
+                Your name / email *
+              </label>
+              <input value={submitData.author}
+                onChange={e => setSubmitData(d => ({ ...d, author: e.target.value }))}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 7,
+                         border: '1px solid #fed7aa', fontSize: 13, outline: 'none',
+                         background: '#fff', boxSizing: 'border-box' }}
+                placeholder="owner@company.com" />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 700,
+                              textTransform: 'uppercase', color: '#92400e', marginBottom: 4 }}>
+                Why is it ready? *
+              </label>
+              <input value={submitData.reason}
+                onChange={e => setSubmitData(d => ({ ...d, reason: e.target.value }))}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 7,
+                         border: '1px solid #fed7aa', fontSize: 13, outline: 'none',
+                         background: '#fff', boxSizing: 'border-box' }}
+                placeholder="SQL validated against DWH, reviewed with finance" />
+            </div>
+          </div>
+          {submitError && (
+            <p style={{ fontSize: 12, color: '#dc2626', marginTop: 8 }}>⚠ {submitError}</p>
+          )}
+          <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+            <button onClick={() => setSubmitOpen(false)} style={{
+              padding: '8px 18px', borderRadius: 7, border: '1px solid #fed7aa',
+              background: '#fff', cursor: 'pointer', fontSize: 13, color: '#92400e',
+            }}>Cancel</button>
+            <button onClick={handleSubmitForReview} disabled={submitting} style={{
+              padding: '8px 20px', borderRadius: 7, border: 'none',
+              background: submitting ? '#9ca3af' : '#f97316',
+              color: '#fff', cursor: submitting ? 'wait' : 'pointer',
+              fontSize: 13, fontWeight: 700,
+            }}>
+              {submitting ? 'Submitting…' : '📤 Submit'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Two-column layout */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>

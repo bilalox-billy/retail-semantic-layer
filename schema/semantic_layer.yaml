@@ -273,6 +273,8 @@ enums:
     permissible_values:
       DRAFT:
         description: Still being discussed; hidden from normal queries.
+      PENDING_REVIEW:
+        description: Submitted by owner; awaiting data steward certification.
       APPROVED:
         description: Certified by the owner; safe for dashboards and agents.
       DEPRECATED:

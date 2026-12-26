@@ -124,7 +124,7 @@ class MetricStore:
         Returns:
             The git commit SHA (40-char hex string)
         """
-        valid_statuses = {"DRAFT", "APPROVED", "DEPRECATED"}
+        valid_statuses = {"DRAFT", "PENDING_REVIEW", "APPROVED", "DEPRECATED"}
         if new_status not in valid_statuses:
             raise MetricStoreError(
                 f"Invalid status '{new_status}'. Valid values: {valid_statuses}"
@@ -226,6 +226,72 @@ class MetricStore:
 
         message = f"metric: add {name}\n\n{reason}"
         return self._commit(message, author)
+
+    def submit_for_review(self, metric_name: str, *, author: str, reason: str) -> str:
+        """Move a metric from DRAFT → PENDING_REVIEW and record a changelog entry."""
+        raw = self._load()
+        metric = self._find_metric(raw, metric_name)
+
+        if metric.get("status") != "DRAFT":
+            raise MetricStoreError(
+                f"Only DRAFT metrics can be submitted for review. "
+                f"'{metric_name}' is currently '{metric.get('status')}'."
+            )
+
+        metric["status"] = "PENDING_REVIEW"
+        self._append_changelog(metric, author=author, change=f"Submitted for review: {reason}")
+        self._save(raw)
+
+        message = f"metric: {metric_name} status DRAFT -> PENDING_REVIEW\n\n{reason}"
+        return self._commit(message, author)
+
+    def approve_metric(self, metric_name: str, *, steward: str, reason: str) -> str:
+        """Move a metric from PENDING_REVIEW → APPROVED. Must be called by a data steward."""
+        raw = self._load()
+        metric = self._find_metric(raw, metric_name)
+
+        if metric.get("status") != "PENDING_REVIEW":
+            raise MetricStoreError(
+                f"Only PENDING_REVIEW metrics can be approved. "
+                f"'{metric_name}' is currently '{metric.get('status')}'."
+            )
+
+        metric["status"] = "APPROVED"
+        self._append_changelog(metric, author=steward, change=f"Approved by steward: {reason}")
+        self._save(raw)
+
+        message = f"metric: {metric_name} status PENDING_REVIEW -> APPROVED\n\n{reason}"
+        return self._commit(message, steward)
+
+    def reject_metric(self, metric_name: str, *, steward: str, reason: str) -> str:
+        """Move a metric from PENDING_REVIEW → DRAFT. Reason is mandatory and stored in changelog."""
+        raw = self._load()
+        metric = self._find_metric(raw, metric_name)
+
+        if metric.get("status") != "PENDING_REVIEW":
+            raise MetricStoreError(
+                f"Only PENDING_REVIEW metrics can be rejected. "
+                f"'{metric_name}' is currently '{metric.get('status')}'."
+            )
+
+        metric["status"] = "DRAFT"
+        self._append_changelog(metric, author=steward, change=f"Rejected by steward: {reason}")
+        self._save(raw)
+
+        message = f"metric: {metric_name} status PENDING_REVIEW -> DRAFT (rejected)\n\n{reason}"
+        return self._commit(message, steward)
+
+    @staticmethod
+    def _append_changelog(metric: dict, *, author: str, change: str) -> None:
+        """Append an entry to the metric's changelog list."""
+        from datetime import date
+        entry = {
+            "version": metric.get("version", "1.0.0"),
+            "date":    str(date.today()),
+            "author":  author,
+            "change":  change,
+        }
+        metric.setdefault("changelog", []).append(entry)
 
     def create_measure(self, measure_data: dict, *, author: str, reason: str) -> str:
         """Append a new measure to the definitions file and commit.

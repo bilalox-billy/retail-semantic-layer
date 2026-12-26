@@ -155,6 +155,10 @@ class MetricStatus(str, Enum):
     """
     Still being discussed; hidden from normal queries.
     """
+    PENDING_REVIEW = "PENDING_REVIEW"
+    """
+    Submitted by owner; awaiting data steward certification.
+    """
     APPROVED = "APPROVED"
     """
     Certified by the owner; safe for dashboards and agents.

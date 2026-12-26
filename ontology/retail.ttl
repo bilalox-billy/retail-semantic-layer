@@ -136,6 +136,12 @@ rtl:UnitsSold a skos:Concept ;
     skos:prefLabel "Units sold" ;
     skos:altLabel "items sold" , "volume sold" , "quantity sold" ;
     skos:definition "Total number of product units sold across completed orders." .
+
+rtl:CancellationRate a skos:Concept ;
+    skos:inScheme rtl:KpiScheme ;
+    skos:prefLabel "Cancellation rate" ;
+    skos:altLabel "cancel rate" , "order cancellation" ;
+    skos:definition "Share of placed orders that were cancelled before fulfilment." .
 rtl:isAbout a owl:AnnotationProperty ;
     rdfs:label "is about" ;
     rdfs:comment "Links a KPI concept to the entity type it describes." .
