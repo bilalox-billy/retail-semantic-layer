@@ -260,7 +260,7 @@ metrics:
   label: Cancellation rate
   description: Proportion of all placed orders that were cancelled before fulfilment.
   type: RATIO
-  status: PENDING_REVIEW
+  status: APPROVED
   owner: operations
   concept: rtl:CancellationRate
   version: 1.0.0
@@ -274,3 +274,9 @@ metrics:
     date: '2026-12-26'
     author: bilal.benmahria.up@gmail.com
     change: 'Submitted for review: Validated SQL, ready for review'
+  - version: 1.0.0
+    date: '2026-12-26'
+    author: bilal.benmahria.up@gmail.com
+    change: 'Approved by steward: Approved in collaboration with finance team
+
+      '
