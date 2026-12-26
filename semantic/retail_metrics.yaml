@@ -231,3 +231,16 @@ metrics:
   synonyms:
   - discount depth
   - markdown rate
+- name: units_sold
+  label: Units sold
+  description: Total product units shipped on completed orders in the period.
+  type: SIMPLE
+  status: DRAFT
+  owner: operations
+  concept: rtl:UnitsSold
+  version: 1.0.0
+  measure: units_sold
+  unit: units
+  synonyms:
+  - items sold
+  - volume sold
