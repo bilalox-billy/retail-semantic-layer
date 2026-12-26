@@ -113,6 +113,14 @@ measures:
     values:
     - COMPLETED
     - RETURNED
+- name: total_discount
+  entity: order_items
+  aggregation: SUM
+  expression: discount
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
 metrics:
 - name: net_revenue
   label: Net revenue
