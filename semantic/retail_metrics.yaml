@@ -145,6 +145,10 @@ measures:
   - dimension: order_status
     values:
     - CANCELLED
+- name: all_orders
+  entity: orders
+  aggregation: COUNT_DISTINCT
+  expression: customer_id
 metrics:
 - name: net_revenue
   label: Net revenue
