@@ -256,3 +256,16 @@ metrics:
   synonyms:
   - items sold
   - volume sold
+- name: cancellation_rate
+  label: Cancellation rate
+  description: Proportion of all placed orders that were cancelled before fulfilment.
+  type: RATIO
+  status: DRAFT
+  owner: operations
+  concept: rtl:CancellationRate
+  version: 1.0.0
+  numerator: cancelled_orders
+  denominator: all_orders
+  synonyms:
+  - ancel rate
+  - order cancellation
