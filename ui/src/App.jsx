@@ -11,6 +11,7 @@ import LoginModal from './components/LoginModal.jsx'
 import LineageGraph from './components/LineageGraph.jsx'
 import ImpactAnalysis from './components/ImpactAnalysis.jsx'
 import CollibraIntegration from './components/CollibraIntegration.jsx'
+import DbtIntegration from './components/DbtIntegration.jsx'
 import { clearAuth, getStoredUser, getToken, hasRole, ROLE_COLOR, ROLE_LABEL } from './api.js'
 
 export default function App() {
@@ -238,7 +239,7 @@ export default function App() {
         )}
 
         {view === 'integrations' && (
-          <CollibraIntegration user={user} />
+          <IntegrationsView user={user} />
         )}
 
         {view === 'new' && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (
@@ -256,6 +257,39 @@ export default function App() {
           />
         )}
       </main>
+    </div>
+  )
+}
+
+// ── Integrations tab switcher ─────────────────────────────────────────────────
+function IntegrationsView({ user }) {
+  const [tab, setTab] = useState('collibra')
+
+  const TAB_BTN = (id, label, icon) => (
+    <button
+      key={id}
+      onClick={() => setTab(id)}
+      style={{
+        padding: '8px 18px', borderRadius: 8, border: 'none', cursor: 'pointer',
+        fontWeight: 700, fontSize: 13,
+        background: tab === id ? '#1a1a2e' : '#e5e7eb',
+        color:      tab === id ? '#fff'    : '#374151',
+      }}
+    >
+      {icon} {label}
+    </button>
+  )
+
+  return (
+    <div>
+      {/* Tab switcher */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 28 }}>
+        {TAB_BTN('collibra', 'Collibra',    '🗂️')}
+        {TAB_BTN('dbt',      'dbt',         '🔷')}
+      </div>
+
+      {tab === 'collibra' && <CollibraIntegration user={user} />}
+      {tab === 'dbt'      && <DbtIntegration      user={user} />}
     </div>
   )
 }

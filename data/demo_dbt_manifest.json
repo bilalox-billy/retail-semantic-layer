@@ -1,0 +1,163 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v10/manifest.json",
+    "dbt_version": "1.8.0",
+    "generated_at": "2026-12-26T00:00:00.000000Z",
+    "invocation_id": "demo-00000000-0000-0000-0000-000000000001",
+    "env": {},
+    "project_name": "retail_dbt",
+    "project_id": "retail_dbt_demo"
+  },
+  "nodes": {
+    "model.retail_dbt.stg_orders": {
+      "unique_id": "model.retail_dbt.stg_orders",
+      "name": "stg_orders",
+      "resource_type": "model",
+      "description": "Cleaned and standardised orders from the raw source. One row per order.",
+      "config": { "materialized": "view", "tags": ["staging"] },
+      "tags": ["staging"],
+      "depends_on": { "nodes": ["source.retail_dbt.raw.raw_orders"] },
+      "columns": {
+        "order_id":    { "name": "order_id",    "data_type": "integer",   "description": "Surrogate key for the order." },
+        "customer_id": { "name": "customer_id", "data_type": "integer",   "description": "FK to stg_customers." },
+        "order_date":  { "name": "order_date",  "data_type": "date",      "description": "Date the order was placed." },
+        "status":      { "name": "status",      "data_type": "varchar",   "description": "COMPLETED | RETURNED | CANCELLED." },
+        "shipping_fee":{ "name": "shipping_fee","data_type": "numeric",   "description": "Shipping charge for this order." }
+      }
+    },
+    "model.retail_dbt.stg_order_items": {
+      "unique_id": "model.retail_dbt.stg_order_items",
+      "name": "stg_order_items",
+      "resource_type": "model",
+      "description": "Individual line items within each order.",
+      "config": { "materialized": "view", "tags": ["staging"] },
+      "tags": ["staging"],
+      "depends_on": { "nodes": ["model.retail_dbt.stg_orders", "model.retail_dbt.stg_products"] },
+      "columns": {
+        "order_item_id": { "name": "order_item_id", "data_type": "integer", "description": "PK." },
+        "order_id":      { "name": "order_id",      "data_type": "integer", "description": "FK to stg_orders." },
+        "product_id":    { "name": "product_id",    "data_type": "integer", "description": "FK to stg_products." },
+        "quantity":      { "name": "quantity",      "data_type": "integer", "description": "Units ordered." },
+        "unit_price":    { "name": "unit_price",    "data_type": "numeric", "description": "Price per unit at time of purchase." },
+        "discount":      { "name": "discount",      "data_type": "numeric", "description": "Line-level discount amount." }
+      }
+    },
+    "model.retail_dbt.stg_customers": {
+      "unique_id": "model.retail_dbt.stg_customers",
+      "name": "stg_customers",
+      "resource_type": "model",
+      "description": "Deduplicated customer master from CRM.",
+      "config": { "materialized": "view", "tags": ["staging"] },
+      "tags": ["staging"],
+      "depends_on": { "nodes": [] },
+      "columns": {
+        "customer_id": { "name": "customer_id", "data_type": "integer", "description": "PK." },
+        "first_name":  { "name": "first_name",  "data_type": "varchar", "description": "" },
+        "last_name":   { "name": "last_name",   "data_type": "varchar", "description": "" },
+        "email":       { "name": "email",       "data_type": "varchar", "description": "" },
+        "segment":     { "name": "segment",     "data_type": "varchar", "description": "Customer segment: PREMIUM | STANDARD." },
+        "region_id":   { "name": "region_id",   "data_type": "integer", "description": "FK to stg_regions." }
+      }
+    },
+    "model.retail_dbt.stg_products": {
+      "unique_id": "model.retail_dbt.stg_products",
+      "name": "stg_products",
+      "resource_type": "model",
+      "description": "Product catalogue.",
+      "config": { "materialized": "view", "tags": ["staging"] },
+      "tags": ["staging"],
+      "depends_on": { "nodes": [] },
+      "columns": {
+        "product_id":   { "name": "product_id",   "data_type": "integer", "description": "PK." },
+        "product_name": { "name": "product_name", "data_type": "varchar", "description": "" },
+        "category":     { "name": "category",     "data_type": "varchar", "description": "Top-level product category." },
+        "unit_cost":    { "name": "unit_cost",     "data_type": "numeric", "description": "Cost of goods sold per unit." }
+      }
+    },
+    "model.retail_dbt.stg_regions": {
+      "unique_id": "model.retail_dbt.stg_regions",
+      "name": "stg_regions",
+      "resource_type": "model",
+      "description": "Geographic region reference table.",
+      "config": { "materialized": "view", "tags": ["staging"] },
+      "tags": ["staging"],
+      "depends_on": { "nodes": [] },
+      "columns": {
+        "region_id":   { "name": "region_id",   "data_type": "integer", "description": "PK." },
+        "name":        { "name": "name",         "data_type": "varchar", "description": "Region display name." },
+        "country":     { "name": "country",      "data_type": "varchar", "description": "ISO country code." }
+      }
+    },
+    "model.retail_dbt.fct_sales": {
+      "unique_id": "model.retail_dbt.fct_sales",
+      "name": "fct_sales",
+      "resource_type": "model",
+      "description": "Fact table: one row per completed order line. Source of truth for revenue metrics.",
+      "config": { "materialized": "table", "tags": ["facts"] },
+      "tags": ["facts", "certified"],
+      "depends_on": { "nodes": ["model.retail_dbt.stg_order_items", "model.retail_dbt.stg_orders"] },
+      "columns": {
+        "order_item_id": { "name": "order_item_id", "data_type": "integer", "description": "PK." },
+        "order_id":      { "name": "order_id",      "data_type": "integer", "description": "FK to stg_orders." },
+        "product_id":    { "name": "product_id",    "data_type": "integer", "description": "FK to dim_products." },
+        "customer_id":   { "name": "customer_id",   "data_type": "integer", "description": "FK to dim_customers." },
+        "order_date":    { "name": "order_date",    "data_type": "date",    "description": "" },
+        "quantity":      { "name": "quantity",      "data_type": "integer", "description": "" },
+        "unit_price":    { "name": "unit_price",    "data_type": "numeric", "description": "" },
+        "discount":      { "name": "discount",      "data_type": "numeric", "description": "" },
+        "net_revenue":   { "name": "net_revenue",   "data_type": "numeric", "description": "quantity * unit_price - discount." }
+      }
+    },
+    "model.retail_dbt.dim_customers": {
+      "unique_id": "model.retail_dbt.dim_customers",
+      "name": "dim_customers",
+      "resource_type": "model",
+      "description": "Customer dimension with enriched attributes.",
+      "config": { "materialized": "table", "tags": ["dimensions"] },
+      "tags": ["dimensions"],
+      "depends_on": { "nodes": ["model.retail_dbt.stg_customers", "model.retail_dbt.stg_regions"] },
+      "columns": {
+        "customer_id":   { "name": "customer_id",   "data_type": "integer", "description": "PK." },
+        "full_name":     { "name": "full_name",      "data_type": "varchar", "description": "" },
+        "email":         { "name": "email",          "data_type": "varchar", "description": "" },
+        "segment":       { "name": "segment",        "data_type": "varchar", "description": "" },
+        "region_id":     { "name": "region_id",      "data_type": "integer", "description": "FK to stg_regions." },
+        "region_name":   { "name": "region_name",    "data_type": "varchar", "description": "Denormalised from stg_regions." },
+        "first_order_date": { "name": "first_order_date", "data_type": "date", "description": "" }
+      }
+    },
+    "model.retail_dbt.dim_products": {
+      "unique_id": "model.retail_dbt.dim_products",
+      "name": "dim_products",
+      "resource_type": "model",
+      "description": "Product dimension with category hierarchy.",
+      "config": { "materialized": "table", "tags": ["dimensions"] },
+      "tags": ["dimensions"],
+      "depends_on": { "nodes": ["model.retail_dbt.stg_products"] },
+      "columns": {
+        "product_id":       { "name": "product_id",       "data_type": "integer", "description": "PK." },
+        "product_name":     { "name": "product_name",     "data_type": "varchar", "description": "" },
+        "category":         { "name": "category",         "data_type": "varchar", "description": "" },
+        "unit_cost":        { "name": "unit_cost",        "data_type": "numeric", "description": "" },
+        "is_active":        { "name": "is_active",        "data_type": "boolean", "description": "False for discontinued products." }
+      }
+    }
+  },
+  "sources": {
+    "source.retail_dbt.raw.raw_orders": {
+      "unique_id": "source.retail_dbt.raw.raw_orders",
+      "name": "raw_orders",
+      "source_name": "raw",
+      "schema": "raw",
+      "resource_type": "source",
+      "description": "Raw orders ingested from the transactional database.",
+      "columns": {
+        "order_id":     { "name": "order_id",     "data_type": "integer", "description": "" },
+        "customer_id":  { "name": "customer_id",  "data_type": "integer", "description": "" },
+        "order_date":   { "name": "order_date",   "data_type": "timestamp", "description": "" },
+        "status":       { "name": "status",       "data_type": "varchar", "description": "" },
+        "shipping_fee": { "name": "shipping_fee", "data_type": "numeric", "description": "" }
+      }
+    }
+  }
+}
