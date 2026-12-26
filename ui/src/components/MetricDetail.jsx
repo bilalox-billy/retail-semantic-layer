@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
+import { apiFetch, hasRole } from '../api.js'
 
 const STATUS_STYLE = {
   APPROVED:       { background: '#d1fae5', color: '#065f46', border: '1px solid #6ee7b7' },
@@ -71,7 +72,7 @@ function Avatar({ name, size = 28 }) {
   )
 }
 
-export default function MetricDetail({ name, onBack, onEdit, onGoApprovals }) {
+export default function MetricDetail({ name, onBack, onEdit, onGoApprovals, user }) {
   const [metric,   setMetric]   = useState(null)
   const [history,  setHistory]  = useState(null)
   const [loading,  setLoading]  = useState(true)
@@ -99,8 +100,8 @@ export default function MetricDetail({ name, onBack, onEdit, onGoApprovals }) {
     }
     setSubmitting(true); setSubmitError(null)
     try {
-      const resp = await fetch(`/api/metrics/${name}/submit`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const resp = await apiFetch(`/api/metrics/${name}/submit`, {
+        method: 'POST',
         body: JSON.stringify(submitData),
       })
       const data = await resp.json()
@@ -155,7 +156,7 @@ export default function MetricDetail({ name, onBack, onEdit, onGoApprovals }) {
             <div>version <strong style={{ color: '#374151' }}>v{metric.version}</strong></div>
             <div style={{ marginTop: 2 }}>owned by <strong style={{ color: '#374151' }}>{metric.owner}</strong></div>
           </div>
-          {metric.status === 'DRAFT' && (
+          {metric.status === 'DRAFT' && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (
             <button onClick={() => setSubmitOpen(o => !o)} style={{
               padding: '7px 16px', borderRadius: 8, border: 'none',
               background: submitOpen ? '#fff7ed' : '#f97316',
@@ -173,7 +174,7 @@ export default function MetricDetail({ name, onBack, onEdit, onGoApprovals }) {
               ⏳ Awaiting steward review
             </span>
           )}
-          {onEdit && (
+          {onEdit && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (
             <button onClick={() => onEdit(metric)} style={{
               padding: '7px 14px', borderRadius: 8, border: '1px solid #d1d5db',
               background: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: '#374151',
