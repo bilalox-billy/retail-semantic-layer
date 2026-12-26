@@ -10,6 +10,7 @@ import ApprovalQueue from './components/ApprovalQueue.jsx'
 import LoginModal from './components/LoginModal.jsx'
 import LineageGraph from './components/LineageGraph.jsx'
 import ImpactAnalysis from './components/ImpactAnalysis.jsx'
+import CollibraIntegration from './components/CollibraIntegration.jsx'
 import { clearAuth, getStoredUser, getToken, hasRole, ROLE_COLOR, ROLE_LABEL } from './api.js'
 
 export default function App() {
@@ -53,7 +54,7 @@ export default function App() {
   }
 
   // ── View state ───────────────────────────────────────────────────────────
-  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage' | 'impact'
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage' | 'impact' | 'integrations'
   const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)
 
@@ -61,7 +62,8 @@ export default function App() {
   const goGovernance = () => { setView('governance');  setSelected(null) }
   const goAudit      = () => { setView('audit');       setSelected(null) }
   const goQuery      = () => { setView('query');       setSelected(null) }
-  const goApprovals  = () => { setView('approvals');   setSelected(null) }
+  const goApprovals     = () => { setView('approvals');     setSelected(null) }
+  const goIntegrations  = () => { setView('integrations'); setSelected(null) }
 
   // Approval badge — only poll when user is data_steward or admin
   const [pendingCount, setPendingCount] = useState(0)
@@ -149,7 +151,8 @@ export default function App() {
             </button>
           )}
 
-          {navBtn('Audit Log', view === 'audit', goAudit)}
+          {navBtn('Audit Log',    view === 'audit',         goAudit)}
+          {navBtn('Integrations', view === 'integrations',  goIntegrations)}
         </div>
 
         {/* Right: context + user pill */}
@@ -232,6 +235,10 @@ export default function App() {
             metricName={selected?.name}
             onBack={() => setView('detail')}
           />
+        )}
+
+        {view === 'integrations' && (
+          <CollibraIntegration user={user} />
         )}
 
         {view === 'new' && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (

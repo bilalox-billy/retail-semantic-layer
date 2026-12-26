@@ -21,3 +21,12 @@ SEED_FILE = ROOT / "data" / "retail_seed.yaml"
 BUILD = ROOT / "build"
 DRIFT_CHECK = os.getenv("SL_DRIFT_CHECK", "0") == "1"
 
+# ── Collibra integration (TICKET-018) ─────────────────────────────────────────
+# Leave COLLIBRA_BASE_URL unset to run in sandbox/demo mode.
+COLLIBRA_BASE_URL  = os.getenv("COLLIBRA_BASE_URL",  "")
+COLLIBRA_USERNAME  = os.getenv("COLLIBRA_USERNAME",  "")
+COLLIBRA_PASSWORD  = os.getenv("COLLIBRA_PASSWORD",  "")
+COLLIBRA_COMMUNITY = os.getenv("COLLIBRA_COMMUNITY", "Data Governance")
+COLLIBRA_DOMAIN    = os.getenv("COLLIBRA_DOMAIN",    "Retail Metrics")
+GOVERNANCE_SOURCE  = os.getenv("GOVERNANCE_SOURCE",  "yaml")  # "yaml" | "collibra"
+
