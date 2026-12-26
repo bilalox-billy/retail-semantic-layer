@@ -21,6 +21,14 @@ SEED_FILE = ROOT / "data" / "retail_seed.yaml"
 BUILD = ROOT / "build"
 DRIFT_CHECK = os.getenv("SL_DRIFT_CHECK", "0") == "1"
 
+# ── dbt integration (TICKET-019) ─────────────────────────────────────────────
+# Set DBT_PROJECT_PATH to point at your dbt project root.
+# Leave unset to use the built-in demo manifest.
+DBT_PROJECT_PATH: str = os.getenv("DBT_PROJECT_PATH", "")
+
+# Where the compiler looks for auto-generated dbt entities.
+DBT_ENTITIES = BUILD / "entities_from_dbt.yaml"
+
 # ── Collibra integration (TICKET-018) ─────────────────────────────────────────
 # Leave COLLIBRA_BASE_URL unset to run in sandbox/demo mode.
 COLLIBRA_BASE_URL  = os.getenv("COLLIBRA_BASE_URL",  "")

@@ -23,7 +23,7 @@ from sl.auth import (
     create_token, optional_user, require_role,
 )
 from sl.compiler import SemanticLayerCompiler, SemanticLayerError
-from sl.config import BUILD, ONTOLOGY, SL_SCHEMA, SL_DEFINITIONS
+from sl.config import BUILD, ONTOLOGY, SL_SCHEMA, SL_DEFINITIONS, DBT_PROJECT_PATH
 from sl.store import MetricStore, MetricStoreError
 
 logger = logging.getLogger(__name__)
@@ -1540,4 +1540,130 @@ def collibra_sync_one(
         "message":     result.message,
         "timestamp":   result.timestamp,
     }
+
+
+# ── TICKET-019: dbt integration endpoints ─────────────────────────────────────
+
+def _get_dbt():
+    """Create a DbtConnector using the configured project path (or demo mode)."""
+    from sl.integrations.dbt import DbtConnector
+    return DbtConnector(project_path=DBT_PROJECT_PATH or None)
+
+
+@app.get("/integrations/dbt/status", tags=["Integrations"])
+def dbt_status():
+    """
+    Return the dbt integration connection status.
+
+    Reports the current mode (demo / live / offline), the dbt project info,
+    how many models are available in the manifest, and whether
+    ``entities_from_dbt.yaml`` has been generated.
+    """
+    conn = _get_dbt()
+    return conn.status()
+
+
+@app.get("/integrations/dbt/models", tags=["Integrations"])
+def dbt_models():
+    """
+    List all dbt models and sources found in the manifest.
+
+    Each entry includes: name, linkml_class, description, resource_type,
+    materialized, n_columns, n_joins, tags.
+    Returns models available in the manifest, regardless of whether
+    they have been imported yet.
+    """
+    conn = _get_dbt()
+    models = conn.get_all_models()
+    return {
+        "mode":   conn.mode,
+        "total":  len(models),
+        "models": [
+            {
+                "name":          m.name,
+                "linkml_class":  m.linkml_class,
+                "description":   m.description,
+                "resource_type": m.resource_type,
+                "materialized":  m.materialized,
+                "n_columns":     m.n_columns,
+                "n_joins":       m.n_joins,
+                "tags":          m.tags,
+            }
+            for m in models
+        ],
+    }
+
+
+@app.post("/integrations/dbt/import", tags=["Integrations"])
+def dbt_import(
+    _user: dict = Depends(require_role("data_steward", "admin")),
+):
+    """
+    Parse the dbt manifest and write ``build/entities_from_dbt.yaml``.
+
+    In demo mode this uses the built-in retail manifest — a safe dry run
+    that writes real YAML but requires no real dbt project.
+    In live mode this reads the dbt project at ``DBT_PROJECT_PATH``.
+
+    After import, restart the API (or call ``_reload_compiler()``) for the
+    new entities to appear in metric/measure editors.
+
+    Requires: data_steward or admin.
+    """
+    conn = _get_dbt()
+    results = conn.import_entities()
+    _reload_compiler()   # pick up the new entities immediately
+
+    succeeded = [r for r in results if r.action in ("imported", "simulated")]
+    failed    = [r for r in results if r.action == "failed"]
+
+    return {
+        "mode":      conn.mode,
+        "total":     len(results),
+        "imported":  len(succeeded),
+        "failed":    len(failed),
+        "results": [
+            {
+                "entity_name": r.entity_name,
+                "action":      r.action,
+                "message":     r.message,
+                "timestamp":   r.timestamp,
+            }
+            for r in results
+        ],
+    }
+
+
+@app.get("/integrations/dbt/entities", tags=["Integrations"])
+def dbt_entities():
+    """
+    Return the entities currently stored in ``build/entities_from_dbt.yaml``.
+
+    These are the entities the compiler has merged (or will merge on next
+    startup). Returns an empty list if the import has not been run yet.
+    """
+    conn = _get_dbt()
+    entities = conn.get_imported_entities()
+    return {
+        "file_exists": conn.output_path.exists(),
+        "total":       len(entities),
+        "entities":    entities,
+    }
+
+
+@app.delete("/integrations/dbt/entities", tags=["Integrations"])
+def dbt_entities_delete(
+    _user: dict = Depends(require_role("admin")),
+):
+    """
+    Remove ``build/entities_from_dbt.yaml``.
+
+    The compiler will no longer merge dbt entities on the next reload.
+    Requires: admin.
+    """
+    conn = _get_dbt()
+    removed = conn.remove_entities_file()
+    if removed:
+        _reload_compiler()
+    return {"removed": removed}
 
