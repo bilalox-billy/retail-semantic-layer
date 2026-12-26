@@ -129,6 +129,14 @@ measures:
   - dimension: order_status
     values:
     - COMPLETED
+- name: units_sold
+  entity: order_items
+  aggregation: SUM
+  expression: quantity
+  filters:
+  - dimension: order_status
+    values:
+    - COMPLETED
 metrics:
 - name: net_revenue
   label: Net revenue
