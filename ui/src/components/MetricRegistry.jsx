@@ -28,7 +28,7 @@ function SortIcon({ dir }) {
   return <span style={{ opacity: 0.8 }}>{dir === 'asc' ? ' ↑' : ' ↓'}</span>
 }
 
-export default function MetricRegistry({ onSelect }) {
+export default function MetricRegistry({ onSelect, onLineage, user }) {
   const [metrics, setMetrics]   = useState([])
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState(null)
@@ -192,21 +192,29 @@ export default function MetricRegistry({ onSelect }) {
                   v{m.version}
                 </td>
                 <td style={{ padding: '13px 16px' }}>
-                  <button
-                    onClick={() => onSelect(m.name)}
-                    style={{
-                      padding: '5px 12px',
-                      borderRadius: 6,
-                      border: '1px solid #d1d5db',
-                      background: '#fff',
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      color: '#374151',
-                      fontWeight: 500,
-                    }}
-                  >
-                    View →
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      onClick={() => onSelect(m.name)}
+                      style={{
+                        padding: '5px 12px', borderRadius: 6,
+                        border: '1px solid #d1d5db', background: '#fff',
+                        fontSize: 12, cursor: 'pointer', color: '#374151', fontWeight: 500,
+                      }}
+                    >
+                      View →
+                    </button>
+                    <button
+                      onClick={() => onLineage?.(m.name)}
+                      title="View lineage graph"
+                      style={{
+                        padding: '5px 10px', borderRadius: 6,
+                        border: '1px solid #c4b5fd', background: '#f5f3ff',
+                        fontSize: 12, cursor: 'pointer', color: '#5b21b6', fontWeight: 600,
+                      }}
+                    >
+                      🔗
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

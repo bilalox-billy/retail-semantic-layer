@@ -544,6 +544,206 @@ def get_metric(name: str):
     )
 
 
+@app.get("/metrics/{name}/lineage", tags=["Metrics"])
+def metric_lineage(name: str):
+    """
+    TICKET-016: Return a lineage graph for a metric as nodes + edges.
+
+    Graph layers (left → right):
+      0: Ontology concept  (purple)
+      1: Metric            (indigo)
+      2: Measure(s)        (teal)   – two nodes for RATIO
+      3: Columns           (green)  – columns referenced in the expression
+      4: Table             (orange) – the entity/table the measure reads from
+    """
+    import re as _re
+    sl = get_compiler()
+    g  = get_graph()
+
+    if name not in sl.metrics:
+        raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
+
+    m = sl.metrics[name]
+
+    # ── helpers ───────────────────────────────────────────────────────────────
+    from rdflib.namespace import SKOS
+    from rdflib import URIRef
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    sv = SchemaView(str(SL_SCHEMA))
+
+    def _concept_node(concept_curie: str) -> dict:
+        uri = URIRef(sv.expand_curie(concept_curie))
+        label = g.value(uri, SKOS.prefLabel)
+        defn  = g.value(uri, SKOS.definition)
+        return {
+            "id":         f"concept:{concept_curie}",
+            "layer":      0,
+            "type":       "concept",
+            "label":      str(label) if label else concept_curie.split(":")[-1],
+            "sublabel":   concept_curie,
+            "definition": str(defn) if defn else None,
+            "uri":        concept_curie,
+        }
+
+    def _extract_cols(expression: str, available: list[str]) -> list[str]:
+        """Return column names mentioned in a SQL expression."""
+        tokens = _re.findall(r'\b[a-zA-Z_][a-zA-Z0-9_]*\b', expression)
+        lower  = [t.lower() for t in tokens]
+        found  = [col for col in available if col.lower() in lower]
+        # Fallback: treat the whole expression as a single column reference
+        if not found:
+            found = [expression]
+        return found
+
+    def _entity_columns(entity_name: str) -> list[str]:
+        """Get all column names for an entity from LinkML."""
+        try:
+            data_sv = SchemaView(str(sl.layer.data_schema or "schema/retail.yaml"))
+            ent = sl.entities.get(entity_name)
+            if not ent:
+                return []
+            cls = data_sv.get_class(ent.linkml_class)
+            if not cls:
+                return []
+            return list(cls.attributes.keys())
+        except Exception:
+            return []
+
+    def _measure_subgraph(ms_obj, role: str = "") -> tuple[list[dict], list[dict], str]:
+        """Build nodes + edges for one measure, return (nodes, edges, measure_node_id)."""
+        ms_id    = f"measure:{ms_obj.name}{'_' + role if role else ''}"
+        entity   = ms_obj.entity
+        agg      = ms_obj.aggregation
+        expr     = ms_obj.expression
+        filters  = getattr(ms_obj, "filters", None) or []
+        filter_dim   = getattr(ms_obj, "filter_dimension", None)
+        filter_vals  = getattr(ms_obj, "filter_values", None)
+
+        # Build human-readable filter label
+        filter_label = None
+        if filters:
+            first = filters[0]
+            if isinstance(first, dict):
+                filter_label = f"WHERE {first.get('dimension')} IN {first.get('values', [])}"
+        elif filter_dim and filter_vals:
+            filter_label = f"WHERE {filter_dim} IN {filter_vals}"
+
+        ms_node = {
+            "id":           ms_id,
+            "layer":        2,
+            "type":         "measure",
+            "label":        ms_obj.name,
+            "sublabel":     f"{agg}({expr})",
+            "aggregation":  agg,
+            "expression":   expr,
+            "entity":       entity,
+            "filter_label": filter_label,
+            "role":         role,  # "numerator" | "denominator" | ""
+        }
+
+        # Columns
+        available_cols = _entity_columns(entity)
+        ref_cols = _extract_cols(expr, available_cols)
+
+        col_nodes = []
+        col_edges = []
+        seen_cols = set()
+        for col in ref_cols:
+            col_id = f"column:{entity}.{col}"
+            if col_id not in seen_cols:
+                seen_cols.add(col_id)
+                try:
+                    data_sv = SchemaView(str(sl.layer.data_schema or "schema/retail.yaml"))
+                    ent_obj = sl.entities.get(entity)
+                    col_range = "string"
+                    if ent_obj:
+                        cls = data_sv.get_class(ent_obj.linkml_class)
+                        if cls and col in (cls.attributes or {}):
+                            slot = cls.attributes[col]
+                            col_range = str(slot.range) if slot.range else "string"
+                except Exception:
+                    col_range = "string"
+
+                col_nodes.append({
+                    "id":      col_id,
+                    "layer":   3,
+                    "type":    "column",
+                    "label":   col,
+                    "sublabel": col_range,
+                    "entity":  entity,
+                })
+                col_edges.append({"source": ms_id, "target": col_id, "label": "references"})
+
+        # Table node
+        table_id = f"table:{entity}"
+        ent_obj  = sl.entities.get(entity)
+        table_node = {
+            "id":          table_id,
+            "layer":       4,
+            "type":        "table",
+            "label":       entity,
+            "sublabel":    ent_obj.linkml_class if ent_obj else entity,
+            "linkml_class": ent_obj.linkml_class if ent_obj else None,
+        }
+        table_edges = [{"source": c["id"], "target": table_id, "label": "in_table"}
+                       for c in col_nodes]
+
+        nodes = [ms_node] + col_nodes + [table_node]
+        edges = col_edges + table_edges
+        return nodes, edges, ms_id
+
+    # ── Build graph ───────────────────────────────────────────────────────────
+    nodes: list[dict] = []
+    edges: list[dict] = []
+
+    # Layer 0 — Concept
+    concept_node = _concept_node(m.concept)
+    nodes.append(concept_node)
+
+    # Layer 1 — Metric
+    metric_node = {
+        "id":      f"metric:{m.name}",
+        "layer":   1,
+        "type":    "metric",
+        "label":   m.name,
+        "sublabel": m.type,
+        "status":  m.status,
+        "owner":   m.owner,
+        "version": getattr(m, "version", None),
+    }
+    nodes.append(metric_node)
+    edges.append({"source": concept_node["id"], "target": metric_node["id"], "label": "measured_by"})
+
+    if m.type == "SIMPLE":
+        ms_name = getattr(m, "measure", None)
+        if ms_name and ms_name in sl.measures:
+            ms_nodes, ms_edges, ms_id = _measure_subgraph(sl.measures[ms_name])
+            nodes.extend(ms_nodes)
+            edges.extend(ms_edges)
+            edges.append({"source": metric_node["id"], "target": ms_id, "label": "computed_by"})
+    elif m.type == "RATIO":
+        for attr, role in [("numerator", "numerator"), ("denominator", "denominator")]:
+            ms_name = getattr(m, attr, None)
+            if ms_name and ms_name in sl.measures:
+                ms_nodes, ms_edges, ms_id = _measure_subgraph(sl.measures[ms_name], role)
+                nodes.extend(ms_nodes)
+                edges.extend(ms_edges)
+                edges.append({
+                    "source": metric_node["id"],
+                    "target": ms_id,
+                    "label": role,
+                })
+
+    return {
+        "metric_name":  m.name,
+        "metric_label": m.label,
+        "metric_type":  m.type,
+        "nodes":        nodes,
+        "edges":        edges,
+    }
+
+
 @app.post("/compile", response_model=CompileResponse, tags=["Query"])
 def compile_metrics(req: CompileRequest):
     """Compile a metric query to SQL without executing it.
