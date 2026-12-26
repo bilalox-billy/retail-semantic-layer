@@ -12,6 +12,7 @@ import LineageGraph from './components/LineageGraph.jsx'
 import ImpactAnalysis from './components/ImpactAnalysis.jsx'
 import CollibraIntegration from './components/CollibraIntegration.jsx'
 import DbtIntegration from './components/DbtIntegration.jsx'
+import TelemetryDashboard from './components/TelemetryDashboard.jsx'
 import { clearAuth, getStoredUser, getToken, hasRole, ROLE_COLOR, ROLE_LABEL } from './api.js'
 
 export default function App() {
@@ -55,7 +56,7 @@ export default function App() {
   }
 
   // ── View state ───────────────────────────────────────────────────────────
-  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage' | 'impact' | 'integrations'
+  // view: 'registry' | 'detail' | 'new' | 'edit' | 'governance' | 'audit' | 'query' | 'approvals' | 'lineage' | 'impact' | 'integrations' | 'telemetry'
   const [view, setView]         = useState('registry')
   const [selected, setSelected] = useState(null)
 
@@ -65,6 +66,7 @@ export default function App() {
   const goQuery      = () => { setView('query');       setSelected(null) }
   const goApprovals     = () => { setView('approvals');     setSelected(null) }
   const goIntegrations  = () => { setView('integrations'); setSelected(null) }
+  const goTelemetry     = () => { setView('telemetry');    setSelected(null) }
 
   // Approval badge — only poll when user is data_steward or admin
   const [pendingCount, setPendingCount] = useState(0)
@@ -154,6 +156,7 @@ export default function App() {
 
           {navBtn('Audit Log',    view === 'audit',         goAudit)}
           {navBtn('Integrations', view === 'integrations',  goIntegrations)}
+          {navBtn('📡 Telemetry', view === 'telemetry',     goTelemetry)}
         </div>
 
         {/* Right: context + user pill */}
@@ -240,6 +243,10 @@ export default function App() {
 
         {view === 'integrations' && (
           <IntegrationsView user={user} />
+        )}
+
+        {view === 'telemetry' && (
+          <TelemetryDashboard />
         )}
 
         {view === 'new' && hasRole(user, 'metric_owner', 'data_steward', 'admin') && (

@@ -290,123 +290,197 @@ class SemanticLayerCompiler:
 
     # ---------- compilation ----------
     def compile(self, metrics, dimensions=(), grain="month", where=None, allow_draft=False) -> str:
-        where = where or {}
-        if grain not in GRAINS:
-            raise SemanticLayerError(f"grain must be one of {sorted(GRAINS)}")
-        
-        # Resolve dimensions to canonical names
-        dimensions = [self._alias_map.get(d, d) for d in dimensions]
-        where = {self._alias_map.get(k, k): v for k, v in where.items()}
+        """Compile a metric request into a SQL WITH query.
 
-        # Resolve metric aliases → canonical names
-        metrics = [self._metric_alias_map.get(m, m) for m in metrics]
+        TICKET-020: every call emits an ``sl.compile`` OpenTelemetry span with:
+          - ``sl.metrics``        — comma-separated metric names
+          - ``sl.dimensions``     — comma-separated dimension names
+          - ``sl.grain``          — time grain
+          - ``sl.dialect``        — SQL dialect
+          - ``sl.allow_draft``    — whether draft metrics were permitted
+          - ``sl.cte_count``      — number of CTEs generated
+          - ``sl.compilation_ms`` — wall-clock time in milliseconds
+          - event ``governance_gate_triggered`` — fired for every DRAFT/DEPRECATED block
+        """
+        import time
+        from sl.telemetry import sl_span
 
-        for name in list(dimensions) + list(where):
-            if name not in self.dimensions:
-                raise SemanticLayerError(f"Unknown dimension '{name}'. Known: {', '.join(self.dimensions)}")
+        _t0 = time.perf_counter()
 
-        # Resolve metrics and enforce governance status
-        chosen = []
-        for name in metrics:
-            if name not in self.metrics:
-                raise SemanticLayerError(f"Unknown metric '{name}'. Known: {', '.join(self.metrics)}")
-            m = self.metrics[name]
-            if m.status == "DEPRECATED":
-                raise SemanticLayerError(f"Metric '{name}' is DEPRECATED")
-            if m.status == "DRAFT" and not allow_draft:
-                raise SemanticLayerError(f"Metric '{name}' is DRAFT (pass --allow-draft to try it anyway)")
-            chosen.append(m)
+        with sl_span(
+            "sl.compile",
+            **{
+                "sl.metrics":     ",".join(metrics),
+                "sl.dimensions":  ",".join(str(d) for d in dimensions),
+                "sl.grain":       grain,
+                "sl.dialect":     self.layer.dialect or "postgresql",
+                "sl.allow_draft": allow_draft,
+            },
+        ) as _span:
+            where = where or {}
+            if grain not in GRAINS:
+                raise SemanticLayerError(f"grain must be one of {sorted(GRAINS)}")
 
-        # Group the measures we need by the entity that defines their grain
-        by_entity: dict[str, list] = {}
-        for m in chosen:
-            for ref in (m.measure, m.numerator, m.denominator):
-                if ref:
-                    meas = self.measures[ref]
-                    if meas not in by_entity.setdefault(meas.entity, []):
-                        by_entity[meas.entity].append(meas)
+            # Resolve dimensions to canonical names
+            dimensions = [self._alias_map.get(d, d) for d in dimensions]
+            where = {self._alias_map.get(k, k): v for k, v in where.items()}
 
-        ctes = []
-        for entity, measures in by_entity.items():
-            needed_dims = set(dimensions) | set(where)
-            for meas in measures:
-                needed_dims |= {f.dimension for f in meas.filters or []}
+            # Resolve metric aliases → canonical names
+            metrics = [self._metric_alias_map.get(m, m) for m in metrics]
 
-            # Plan joins: every needed dimension must be reachable without fan-out
-            joins, joined = [], {entity}
-            for dname in sorted(needed_dims):
-                target = self.dimensions[dname].entity
-                path = self.join_path(entity, target)
-                if path is None:
+            for name in list(dimensions) + list(where):
+                if name not in self.dimensions:
                     raise SemanticLayerError(
-                        f"Dimension '{dname}' lives on '{target}', which cannot be reached from "
-                        f"'{entity}' through many-to-one joins. Joining it would duplicate rows "
-                        f"(fan-out) and inflate the measures."
+                        f"Unknown dimension '{name}'. Known: {', '.join(self.dimensions)}"
                     )
-                for src, j in path:
-                    if j.to_entity not in joined:
-                        tbl = self.entities[j.to_entity].linkml_class
-                        joins.append(
-                            f'  LEFT JOIN "{tbl}" AS {j.to_entity} '
-                            f"ON {src}.{j.from_column} = {j.to_entity}.{j.to_column}"
+
+            # Resolve metrics and enforce governance status
+            chosen = []
+            for name in metrics:
+                if name not in self.metrics:
+                    raise SemanticLayerError(
+                        f"Unknown metric '{name}'. Known: {', '.join(self.metrics)}"
+                    )
+                m = self.metrics[name]
+                if m.status == "DEPRECATED":
+                    _span.add_event(
+                        "governance_gate_triggered",
+                        {"sl.metric": name, "sl.status": "DEPRECATED"},
+                    )
+                    raise SemanticLayerError(f"Metric '{name}' is DEPRECATED")
+                if m.status == "DRAFT" and not allow_draft:
+                    _span.add_event(
+                        "governance_gate_triggered",
+                        {"sl.metric": name, "sl.status": "DRAFT", "sl.allow_draft": False},
+                    )
+                    raise SemanticLayerError(
+                        f"Metric '{name}' is DRAFT (pass --allow-draft to try it anyway)"
+                    )
+                chosen.append(m)
+
+            # Group the measures we need by the entity that defines their grain
+            by_entity: dict[str, list] = {}
+            for m in chosen:
+                for ref in (m.measure, m.numerator, m.denominator):
+                    if ref:
+                        meas = self.measures[ref]
+                        if meas not in by_entity.setdefault(meas.entity, []):
+                            by_entity[meas.entity].append(meas)
+
+            ctes = []
+            for entity, measures in by_entity.items():
+                needed_dims = set(dimensions) | set(where)
+                for meas in measures:
+                    needed_dims |= {f.dimension for f in meas.filters or []}
+
+                # Plan joins: every needed dimension must be reachable without fan-out
+                joins, joined = [], {entity}
+                for dname in sorted(needed_dims):
+                    target = self.dimensions[dname].entity
+                    path = self.join_path(entity, target)
+                    if path is None:
+                        raise SemanticLayerError(
+                            f"Dimension '{dname}' lives on '{target}', which cannot be "
+                            f"reached from '{entity}' through many-to-one joins. "
+                            f"Joining it would duplicate rows (fan-out) and inflate the measures."
                         )
-                        joined.add(j.to_entity)
+                    for src, j in path:
+                        if j.to_entity not in joined:
+                            tbl = self.entities[j.to_entity].linkml_class
+                            joins.append(
+                                f'  LEFT JOIN "{tbl}" AS {j.to_entity} '
+                                f"ON {src}.{j.from_column} = {j.to_entity}.{j.to_column}"
+                            )
+                            joined.add(j.to_entity)
 
-            select = [f"{self._dim_sql(d, grain)} AS {d}" for d in dimensions]
-            for meas in measures:
-                agg = AGG_SQL[meas.aggregation].format(e=self._qualify(meas.expression, entity))
-                conds = [
-                    f"{self._dim_sql(f.dimension, grain)} IN ({', '.join(_literal(v) for v in f.values)})"
-                    for f in meas.filters or []
-                ]
-                if conds:
-                    agg += self.dialect.filter_where(conds)
-                select.append(f"{agg} AS {meas.name}")
+                select = [f"{self._dim_sql(d, grain)} AS {d}" for d in dimensions]
+                for meas in measures:
+                    agg = AGG_SQL[meas.aggregation].format(
+                        e=self._qualify(meas.expression, entity)
+                    )
+                    conds = [
+                        f"{self._dim_sql(f.dimension, grain)} "
+                        f"IN ({', '.join(_literal(v) for v in f.values)})"
+                        for f in meas.filters or []
+                    ]
+                    if conds:
+                        agg += self.dialect.filter_where(conds)
+                    select.append(f"{agg} AS {meas.name}")
 
-            sql = f"  SELECT {', '.join(select)}\n"
-            sql += f'  FROM "{self.entities[entity].linkml_class}" AS {entity}\n'
-            sql += "\n".join(joins) + ("\n" if joins else "")
-            if where:
-                conds = [f"{self._dim_sql(k, grain)} = {_literal(v)}" for k, v in where.items()]
-                sql += f"  WHERE {' AND '.join(conds)}\n"
-            if dimensions:
-                sql += f"  GROUP BY {', '.join(str(i + 1) for i in range(len(dimensions)))}\n"
-            ctes.append((f"m_{entity}", sql))
+                sql = f"  SELECT {', '.join(select)}\n"
+                sql += f'  FROM "{self.entities[entity].linkml_class}" AS {entity}\n'
+                sql += "\n".join(joins) + ("\n" if joins else "")
+                if where:
+                    conds = [
+                        f"{self._dim_sql(k, grain)} = {_literal(v)}"
+                        for k, v in where.items()
+                    ]
+                    sql += f"  WHERE {' AND '.join(conds)}\n"
+                if dimensions:
+                    sql += (
+                        f"  GROUP BY {', '.join(str(i + 1) for i in range(len(dimensions)))}\n"
+                    )
+                ctes.append((f"m_{entity}", sql))
 
-        # Final select: each metric from its measures; CTEs joined on the dimensions
-        outs = list(dimensions)
-        for m in chosen:
-            if m.type == "SIMPLE":
-                outs.append(f"{m.measure} AS {m.name}")
-            else:
-                outs.append(f"{self.dialect.ratio(m.numerator, m.denominator)} AS {m.name}")
+            # Final select: each metric from its measures; CTEs joined on the dimensions
+            outs = list(dimensions)
+            for m in chosen:
+                if m.type == "SIMPLE":
+                    outs.append(f"{m.measure} AS {m.name}")
+                else:
+                    outs.append(
+                        f"{self.dialect.ratio(m.numerator, m.denominator)} AS {m.name}"
+                    )
 
-        names = [n for n, _ in ctes]
-        frm = names[0]
-        for n in names[1:]:
-            frm += self.dialect.full_outer_join(n, list(dimensions))
+            names = [n for n, _ in ctes]
+            frm = names[0]
+            for n in names[1:]:
+                frm += self.dialect.full_outer_join(n, list(dimensions))
 
-                # Build the comment header — every generated SQL carries its own provenance.
-        header_lines = [
-            f"-- semantic-layer: {self.layer.name} v{getattr(self.layer, 'version', '?')}",
-        ]
-        for m in chosen:
-            version = getattr(m, 'version', None) or 'unversioned'
+            # Build the comment header — every generated SQL carries its own provenance.
+            header_lines = [
+                f"-- semantic-layer: {self.layer.name} v{getattr(self.layer, 'version', '?')}",
+            ]
+            for m in chosen:
+                version = getattr(m, "version", None) or "unversioned"
+                header_lines.append(
+                    f"-- metric: {m.name} v{version}  owner:{m.owner}  status:{m.status}"
+                )
             header_lines.append(
-                f"-- metric: {m.name} v{version}  owner:{m.owner}  status:{m.status}"
+                f"-- generated: {datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S')}Z"
             )
-        header_lines.append(
-            f"-- generated: {datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S')}Z"
-        )
-        header = "\n".join(header_lines) + "\n"
+            header = "\n".join(header_lines) + "\n"
 
-        sql = "WITH " + ",\n".join(f"{n} AS (\n{body})" for n, body in ctes)
-        sql += f"\nSELECT {', '.join(outs)}\nFROM {frm}"
-        if dimensions:
-            sql += f"\nORDER BY {', '.join(dimensions)}"
-        return header + sql
+            sql = "WITH " + ",\n".join(f"{n} AS (\n{body})" for n, body in ctes)
+            sql += f"\nSELECT {', '.join(outs)}\nFROM {frm}"
+            if dimensions:
+                sql += f"\nORDER BY {', '.join(dimensions)}"
+
+            # ── OTel final attributes ──────────────────────────────────────
+            _span.set_attribute("sl.cte_count",      len(ctes))
+            _span.set_attribute("sl.metric_count",   len(chosen))
+            _span.set_attribute("sl.compilation_ms",
+                                round((time.perf_counter() - _t0) * 1000, 1))
+
+            return header + sql
 
     def run(self, sql: str):
-        with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
-            cur.execute(sql)
-            return [c.name for c in cur.description], cur.fetchall()
+        """Execute a compiled SQL query against PostgreSQL and return results.
+
+        TICKET-020: emits an ``sl.run`` OpenTelemetry span with:
+          - ``db.system``      — always "postgresql"
+          - ``sl.row_count``   — number of rows returned
+          - ``sl.query_ms``    — wall-clock query time in milliseconds
+        """
+        import time
+        from sl.telemetry import sl_span
+
+        with sl_span("sl.run", **{"db.system": "postgresql"}) as _span:
+            _t0 = time.perf_counter()
+            with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+                cur.execute(sql)
+                cols = [c.name for c in cur.description]
+                rows = cur.fetchall()
+            _span.set_attribute("sl.row_count",  len(rows))
+            _span.set_attribute("sl.query_ms",   round((time.perf_counter() - _t0) * 1000, 1))
+            return cols, rows
