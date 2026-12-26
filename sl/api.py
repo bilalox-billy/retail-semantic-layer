@@ -14,10 +14,14 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from sl.auth import (
+    DEMO_USERS, ROLE_COLOR, ROLE_DESCRIPTIONS, ROLE_RANK,
+    create_token, optional_user, require_role,
+)
 from sl.compiler import SemanticLayerCompiler, SemanticLayerError
 from sl.config import BUILD, ONTOLOGY, SL_SCHEMA, SL_DEFINITIONS
 from sl.store import MetricStore, MetricStoreError
@@ -123,10 +127,77 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],       # tighten in production (TICKET-015)
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# AUTH ENDPOINTS  (TICKET-015)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/auth/token", tags=["Auth"])
+def login(req: LoginRequest):
+    """
+    Exchange credentials for a JWT access token.
+
+    Demo accounts:
+    - alice / alice123   → analyst
+    - bob / bob123       → metric_owner
+    - carol / carol123   → data_steward
+    - admin / admin123   → admin
+    """
+    return create_token(req.username, req.password)
+
+
+@app.get("/auth/me", tags=["Auth"])
+def whoami(user: dict = Depends(require_role("analyst", "metric_owner", "data_steward", "admin"))):
+    """Return the currently authenticated user's profile and role."""
+    return {
+        "username": user.get("sub"),
+        "name":     user.get("name"),
+        "email":    user.get("email"),
+        "role":     user.get("role"),
+        "avatar":   user.get("avatar"),
+        "role_description": ROLE_DESCRIPTIONS.get(user.get("role", ""), ""),
+        "role_color":       ROLE_COLOR.get(user.get("role", ""), "#6b7280"),
+    }
+
+
+@app.get("/auth/roles", tags=["Auth"])
+def list_roles():
+    """Return all available roles with their descriptions (for the UI login screen)."""
+    return [
+        {
+            "role":        role,
+            "rank":        rank,
+            "description": ROLE_DESCRIPTIONS.get(role, ""),
+            "color":       ROLE_COLOR.get(role, "#6b7280"),
+        }
+        for role, rank in sorted(ROLE_RANK.items(), key=lambda x: x[1])
+    ]
+
+
+@app.get("/auth/demo-users", tags=["Auth"])
+def demo_users():
+    """List all demo accounts (username + role only — never expose passwords in prod)."""
+    return [
+        {
+            "username": u,
+            "name":     info["name"],
+            "role":     info["role"],
+            "avatar":   info["avatar"],
+            "color":    ROLE_COLOR.get(info["role"], "#6b7280"),
+            "description": ROLE_DESCRIPTIONS.get(info["role"], ""),
+        }
+        for u, info in DEMO_USERS.items()
+    ]
 
 
 # ── Request / response models ─────────────────────────────────────────────────
@@ -607,9 +678,12 @@ def list_concepts():
     ]
 
 @app.post("/metrics", response_model=CommitInfo, status_code=201, tags=["Metrics"])
-def create_metric(req: CreateMetricRequest):
+def create_metric(
+    req: CreateMetricRequest,
+    _user: dict = Depends(require_role("metric_owner", "data_steward", "admin")),
+):
     """Create a new metric and commit it to Git.
-    The in-memory compiler is reloaded after the commit.
+    Requires: metric_owner, data_steward, or admin.
     """
     # Build the metric dict — only include non-None optional fields
     metric_data: dict = {
@@ -677,8 +751,13 @@ def create_metric(req: CreateMetricRequest):
 
 
 @app.patch("/metrics/{name}/status", response_model=CommitInfo, tags=["Metrics"])
-def update_metric_status(name: str, req: StatusUpdateRequest):
+def update_metric_status(
+    name: str,
+    req: StatusUpdateRequest,
+    _user: dict = Depends(require_role("metric_owner", "data_steward", "admin")),
+):
     """Change a metric's governance status (DRAFT / APPROVED / DEPRECATED).
+    Requires: metric_owner or higher.
     Every change creates a git commit with the author and reason.
     The in-memory compiler is reloaded automatically after the commit.
     """
@@ -701,8 +780,14 @@ def update_metric_status(name: str, req: StatusUpdateRequest):
 
 
 @app.post("/metrics/{name}/submit", response_model=CommitInfo, tags=["Approval"])
-def submit_for_review(name: str, req: SubmitReviewRequest):
-    """Metric owner submits a DRAFT metric for data steward review (DRAFT → PENDING_REVIEW)."""
+def submit_for_review(
+    name: str,
+    req: SubmitReviewRequest,
+    _user: dict = Depends(require_role("metric_owner", "data_steward", "admin")),
+):
+    """Metric owner submits a DRAFT metric for data steward review (DRAFT → PENDING_REVIEW).
+    Requires: metric_owner or higher.
+    """
     sl = get_compiler()
     if name not in sl.metrics:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
@@ -716,8 +801,14 @@ def submit_for_review(name: str, req: SubmitReviewRequest):
 
 
 @app.post("/metrics/{name}/approve", response_model=CommitInfo, tags=["Approval"])
-def approve_metric(name: str, req: ApproveRejectRequest):
-    """Data steward approves a PENDING_REVIEW metric (PENDING_REVIEW → APPROVED)."""
+def approve_metric(
+    name: str,
+    req: ApproveRejectRequest,
+    _user: dict = Depends(require_role("data_steward", "admin")),
+):
+    """Data steward approves a PENDING_REVIEW metric (PENDING_REVIEW → APPROVED).
+    Requires: data_steward or admin.
+    """
     sl = get_compiler()
     if name not in sl.metrics:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
@@ -731,8 +822,14 @@ def approve_metric(name: str, req: ApproveRejectRequest):
 
 
 @app.post("/metrics/{name}/reject", response_model=CommitInfo, tags=["Approval"])
-def reject_metric(name: str, req: ApproveRejectRequest):
-    """Data steward rejects a PENDING_REVIEW metric back to DRAFT with a mandatory reason."""
+def reject_metric(
+    name: str,
+    req: ApproveRejectRequest,
+    _user: dict = Depends(require_role("data_steward", "admin")),
+):
+    """Data steward rejects a PENDING_REVIEW metric back to DRAFT.
+    Requires: data_steward or admin.
+    """
     sl = get_compiler()
     if name not in sl.metrics:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found")
@@ -746,8 +843,12 @@ def reject_metric(name: str, req: ApproveRejectRequest):
 
 
 @app.get("/approval-queue", response_model=list[MetricSummary], tags=["Approval"])
-def approval_queue():
-    """Return all metrics currently in PENDING_REVIEW — the data steward's work queue."""
+def approval_queue(
+    _user: dict = Depends(require_role("data_steward", "admin")),
+):
+    """Return all metrics currently in PENDING_REVIEW — the data steward's work queue.
+    Requires: data_steward or admin.
+    """
     sl = get_compiler()
     return [
         MetricSummary(
@@ -761,8 +862,13 @@ def approval_queue():
 
 
 @app.patch("/metrics/{name}", response_model=CommitInfo, tags=["Metrics"])
-def update_metric(name: str, req: MetricUpdateRequest):
+def update_metric(
+    name: str,
+    req: MetricUpdateRequest,
+    _user: dict = Depends(require_role("metric_owner", "data_steward", "admin")),
+):
     """Update one or more fields of an existing metric.
+    Requires: metric_owner or higher.
     Structural fields (name, type, concept) cannot be changed here.
     Every change creates a git commit.
     """

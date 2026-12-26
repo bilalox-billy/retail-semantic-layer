@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { apiFetch } from '../api.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -46,9 +47,8 @@ function ActionModal({ metric, action, onClose, onDone }) {
     setSaving(true)
     setServerError(null)
     try {
-      const resp = await fetch(`/api/metrics/${metric.name}/${action}`, {
+      const resp = await apiFetch(`/api/metrics/${metric.name}/${action}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ steward, reason }),
       })
       const data = await resp.json()
@@ -374,7 +374,7 @@ export default function ApprovalQueue({ onViewMetric }) {
   const [modal,  setModal]  = useState(null)   // { metric, action }
 
   const load = () => {
-    fetch('/api/approval-queue')
+    apiFetch('/api/approval-queue')
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
       .then(data => { setQueue(data); setError(null) })
       .catch(e => setError(e.message))
